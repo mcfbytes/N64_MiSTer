@@ -28,19 +28,28 @@ n64dl dut(.clk_1x(clk), .HPS_BUS(HPS_BUS), .sdram_init(sdram_init), .c1_addr(c1_
 	.SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH), .SDRAM_BA(SDRAM_BA), .SDRAM_nCS(SDRAM_nCS),
 	.SDRAM_nWE(SDRAM_nWE), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS));
 
-integer fio = 0, ch1load = 0, tf, rf, cyc = 0, last = 0, seed = 1;
-reg [2:0] wait_sr = 0;
-always @(posedge clk) begin cyc <= cyc + 1; wait_sr <= {wait_sr[1:0], dut.ioctl_wait}; end
-wire wait_seen = fio ? wait_sr[1] : dut.ioctl_wait;   // FIO: the player sees the wait 2 cycles late
+integer fio = 0, ch1load = 0, tf, rf, cyc = 0, last = 0, seed = 1, gc;
+always @(posedge clk) cyc <= cyc + 1;
 
-// one link word: FIO at GAP 5, SPI 40-60 cycles apart (about 0.8 us); never while the (seen) wait is up
+// one link word. SPI: 40-60 cycles apart (about 0.8 us), never while ioctl_wait is up. FIO: sys/lw_lane.sv's
+// lw_link_seq at GAP 5: a strobe, then 5 consecutive cycles with ioctl_wait low (the strobe's own first), NEXT, STB.
 task word(input [15:0] w);
 	integer g;
 	begin
-		g = fio ? 5 : 40 + ({$random(seed)} % 21);
-		while ((cyc - last) < g || wait_seen) @(posedge clk);
-		din <= w; strobe <= 1; last = cyc;
-		@(posedge clk); strobe <= 0;
+		if (fio) begin
+			repeat (2) @(posedge clk);
+			din <= w; strobe <= 1;
+			@(posedge clk); strobe <= 0;
+			gc = 0;   // read after an edge, a value is the one of the cycle that edge ends
+			while (dut.ioctl_wait || gc != 4) begin gc = dut.ioctl_wait ? 0 : gc + 1; @(posedge clk); end
+			last = cyc;
+		end
+		else begin
+			g = 40 + ({$random(seed)} % 21);
+			while ((cyc - last) < g || dut.ioctl_wait) @(posedge clk);
+			din <= w; strobe <= 1; last = cyc;
+			@(posedge clk); strobe <= 0;
+		end
 	end
 endtask
 task cmd_begin(input [15:0] c); begin fp_en <= 1; @(posedge clk); word(c); end endtask

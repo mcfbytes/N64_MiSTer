@@ -174,3 +174,50 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
 - `PI.vhd:954` writes 16 bits and reads 32: `n64_a5_sdp` gained a narrow-write branch (PSX's had wide writes only).
 - Intel's models came from the Quartus 17.0.2 image's `eda/sim_lib` (the DE10's toolchain), into a scratch directory.
 - Owed: Quartus Prime Pro inference of the three forms PSX's build did not prove (t04-ram.md "Owed"), at T13.
+
+## 2026-12-08 T10 (N64.sv DE25 guards)
+
+- All under `MISTER_DE25`, the DE10 text under `ifndef`/`else`:
+  - `CONF_STR` field 1 is ``"N64;", `SYS_LW_CAPS "SS3C000000:1000000;"``; the DE25 string (with `MISTER_LW`) reads
+    `N64;AXI:40000:80000:LW,SS3C000000:1000000;...`. `C,Cheats;`, `O[103],Cheats Enabled,Yes,No;` and the `-;`
+    after them are dropped, so the menu has one separator, not two, where the cheat block was. The DE10 string is
+    a3139ec's, byte for byte (Icarus print of both).
+  - `hps_io` takes `.CONF_STR_BRAM(1)`; the DE10 instance line is kept.
+  - `ioctl_wait`: cleared only by `ramdownload_ready`, so it is held from the GB write request until SDRAM channel 2
+    has served it. The clear comes before the set in the block (a set in the same cycle would win), and outside
+    `cartGB_download`, so a download that ends cannot leave it high.
+  - `osd_block`'s `integer timeout = 0` and `rtl/savestate_ui.sv`'s `reg alt = 0` at module scope, same names.
+  - `N64.sv`'s `'Z` assignment to the SDRAM pins (T09's note: `SDRAM_CLK` had two drivers) is DE10 only.
+  - SNAC: `USER_OUT = '1`; `N64_SNAC` and the SNAC `always` block are not built. The SNAC nets `n64top` connects are
+    declared before its instance (they were forward references, implicit 1-bit nets). The inputs are tied to "no pad":
+    `toPIF_timeout` = 1 and `toPad_ready` = 1, so `rtl/PIF.vhd:889-891` aborts the exchange at once as for an absent
+    pad. With them at 0 (idle), a pad set to SNAC would hang the PIF in `EXTCOMM_SEND`, which has no timeout of its
+    own. `toPIF_ena` = 0, `toPIF_data` = 0. The `CONF_STR` keeps the SNAC entries.
+  - Forward references: after the SNAC nets, Icarus `-Wimplicit` finds none in the DE25 text (all three arms of
+    `n64_elab.sh` pass, see below). The DE10 text's own (reconfig_*, SNAC nets) are unchanged.
+- **GB ROM bench (`tb/de25/n64_ioctl.sh fio`).** The player is modelled on `sys/lw_lane.sv`'s `lw_link_seq` at
+  GAP 5: a strobe, then 5 consecutive cycles with `ioctl_wait` low counted from the strobe's own cycle, then NEXT and
+  STB, so strobes are 7 cycles apart when nothing waits. SDRAM channel 1 takes random reads and writes back to back
+  (0-7 idle cycles between). Result: the `MISTER_DE25` text 0 of 16384 words lost or wrong; the DE10 text, as a
+  control, 1176 lost and 333 wrong. The loss mechanism: the next word's first half-word rewrites
+  `ramdownload_wraddr` and the low half of `ramdownload_wrdata` while the previous request still waits in channel 2,
+  which the DE10 wait (one cycle) does not stop.
+  - A first bench version saw `ioctl_wait` 2 cycles late and still lost words with the hold: the first half-word
+    after a request does not raise the wait, so a player 2 cycles late could strobe it. The real sequencer reads the
+    wait in the cycle it is driven (`io_wait` is `HPS_BUS[37]`, `ioctl_wait` itself), and its GAP window covers the
+    cycle `ioctl_wait` rises (`ioctl_wr` 2 cycles after the strobe, the wait 1 after that); the framework's "raise
+    within GAP - 3 cycles of `ioctl_wr`" rule holds with 1 cycle. A player that samples later than that would need
+    the hold to start at the first half-word.
+  - `spi` and `de25-spi` arms: the MISTER_DE25 text gives a3139ec's 9239-event trace at SPI pace too.
+- `lint-a5.sh --strict`, run in a scratch copy with an `N64_DE25.qsf` stub holding section 4.2's phase-1 macros: no
+  rule (1), (2) or (3) finding in `N64.sv`, `rtl/savestate_ui.sv` or `rtl/sdram.sv`. The same run on the pre-T10
+  files reports `rtl/savestate_ui.sv:43` and `N64.sv:534` as rule (1) errors. The run fails only on (H), (W) and (S),
+  which need the project file (T12).
+- `n64_de10_same.sh` passes, 9 checks (`N64.sv`, `rtl/savestate_ui.sv`, `rtl/sdram.sv`). `n64_elab10.sh` (DE10)
+  still passes.
+- **`tb/de25/n64_elab.sh` does not pass as committed**, for a reason outside T10: Icarus cannot elaborate
+  `N64.sv`'s `.sd_lba('{sd_lba})` and `.sd_buff_din('{sd_buff_din})` (a3139ec's text, "assignment patterns using old
+  method"). Run from a scratch copy whose only change is a bench copy of `N64.sv` without those two connections, all
+  three arms (p1, p1-ddr1, p2) pass, with no implicit net. The fix belongs in `n64_elab.sh` (T01b/T08), as
+  `n64_elab10.sh` does it; not made here because the file is not T10's. Quartus Prime Pro's view of those patterns
+  is seen at T13.

@@ -39,7 +39,9 @@ assign ADC_BUS  = 'Z;
 
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
+`ifndef MISTER_DE25
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
+`endif
 
 assign FB_BASE    = video_FB_base;
 assign FB_EN      = video_FB_en;
@@ -174,15 +176,21 @@ wire reset_or = RESET | buttons[1] | status[0];
 
 `include "build_id.v"
 parameter CONF_STR = {
+`ifdef MISTER_DE25
+	"N64;", `SYS_LW_CAPS "SS3C000000:1000000;",
+`else
 	"N64;SS3C000000:1000000;",
+`endif
    "FS1,N64z64n64v64,Load,32000000;",
 	"F3,NDDndd,Load 64DD Disk,36000000;",
    "F4,N64z64n64v64binrom,Load 64DD IPL,30C00000;",
 	"F2,GBCGB ,Load GB-Transfer;",
    "-;",
+`ifndef MISTER_DE25
    "C,Cheats;",
    "O[103],Cheats Enabled,Yes,No;",
    "-;",
+`endif
 	"R[40],Reload Backup RAM;",
 	"R[41],Save Backup RAM;",
 	"O[42],Autosave,On,Off;",
@@ -343,7 +351,11 @@ wire [31:0] img_size;
 wire [3:0] rumble;
 wire [64:0] RTC;
 
+`ifdef MISTER_DE25
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .WIDE(1)) hps_io
+`else
 hps_io #(.CONF_STR(CONF_STR), .WIDE(1)) hps_io
+`endif
 (
 	.clk_sys(clk_1x),
 	.HPS_BUS(HPS_BUS),
@@ -474,7 +486,11 @@ always @(posedge clk_1x) begin
    if (ioctl_wr) ioctl_got_wr <= 1;
 
    romcopy_start <= 0;
+`ifdef MISTER_DE25
+   if(ramdownload_ready) ioctl_wait <= 0;  // held from the GB write request until SDRAM channel 2 has taken it
+`else
    ioctl_wait <= 0;
+`endif
    ramdownload_wr <= 0;
 
    if (cartN64_download) begin
@@ -520,7 +536,9 @@ always @(posedge clk_1x) begin
             ioctl_wait                <= 1;
          end
       end
+`ifndef MISTER_DE25
       if(ramdownload_ready) ioctl_wait <= 0;
+`endif
 	end
    
 end
@@ -530,8 +548,13 @@ assign BUTTONS[0] = osd_btn;
 assign BUTTONS[1] = 0;
 
 reg osd_btn = 0;
+`ifdef MISTER_DE25
+integer timeout = 0;  // osd_block's, at module scope (an initial value in an always block is re-applied)
+`endif
 always @(posedge clk_1x) begin : osd_block
+`ifndef MISTER_DE25
 	integer timeout = 0;
+`endif
 
 	if(!RESET) begin
 		osd_btn <= 0;
@@ -649,6 +672,16 @@ wire [9:0] video_FB_sizeX;
 wire [9:0] video_FB_sizeY;
 wire video_blockVIFB;
 wire video_ce;
+
+`ifdef MISTER_DE25
+// No user port, so no SNAC: n64top's SNAC side declared before its use, answered as a pad that is not there.
+wire       snac, command_start, toPad_ena;
+wire [1:0] command_padindex;
+wire [5:0] command_sendCnt, command_receiveCnt;
+wire [7:0] toPad_data;
+wire       toPad_ready = 1'b1, toPIF_timeout = 1'b1, toPIF_ena = 1'b0;
+wire [7:0] toPIF_data = 8'd0;
+`endif
 
 assign DDRAM_CLK = clk_2x;
 //assign DDRAM_CLK = clk_1x;
@@ -884,6 +917,9 @@ assign VIDEO_ARY = (!ar) ? ARCoreY : 12'd0;
 
 ////////////////////////////  SNAC  ///////////////////////////////////
 
+`ifdef MISTER_DE25
+assign USER_OUT = '1;
+`else
 wire snac;
 wire dataIn;
 wire dataOut;
@@ -947,6 +983,7 @@ N64_SNAC N64_SNAC_inst
 	.receiveCnt(command_receiveCnt),
 	.sendCnt(command_sendCnt)
 );
+`endif
 
 endmodule
         

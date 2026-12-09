@@ -5,8 +5,9 @@
 # Arms (default: all):
 #   spi       stock-Main frames at SPI pace; this tree's DE10 text gives a3139ec's event trace (T02)
 #   de25-spi  the same with N64.sv's MISTER_DE25 branches taken (T10: the ioctl_wait hold changes no event)
-#   fio       GB ROM at FIO pace (a strobe 5 cycles apart, ioctl_wait seen 2 cycles late) with SDRAM channel 1
-#             busy: the MISTER_DE25 text loses no word, and the DE10 text, the control, does lose words (T10)
+#   fio       GB ROM at FIO pace (sys/lw_lane.sv's lw_link_seq at GAP 5: a strobe, 5 cycles with ioctl_wait low,
+#             then the next 2 cycles on) with SDRAM channel 1 busy: the MISTER_DE25 text loses no word, and the
+#             DE10 text, the control, does lose words (T10)
 # usage: tb/de25/n64_ioctl.sh [ARM...]   env: DE25_TB_OUT (default tb/out/de25), DE25_TB_IMAGE (host without iverilog)
 set -eu
 cd "$(dirname "$0")/../.."
