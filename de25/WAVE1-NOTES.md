@@ -510,3 +510,103 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
 - Open: no auto-run, so a board run needs the OSD, a pad or a keyboard to press Run and turn pages (OSD "Page
   cycle" turns them every 4 s for unattended screenshots). The fraction over L_floor and p50/p99 are computed
   from the histogram pages after the run. `de25/bench/g0-decision.md` waits for the board runs.
+
+## 2026-12-08 Wave-1 review and summary
+
+Reviewed: every commit in `2677c85..286d6ab` (22 commits) against the spec and the workers' reports. Fixes are in
+ac7f6b0 ("wave-1 review fixes").
+
+### Checks re-run by the review (all at ac7f6b0 unless noted)
+
+| Check | Result |
+|---|---|
+| The forbidden-name grep of the task rules, tree and commit messages | empty |
+| `n64_de10_same.sh` (base `de25-n64-de10base` 3cfe4fa) | PASS, 13 checks: `N64.sv` (6 macro sets), `rtl/sdram.sv`, `rtl/savestate_ui.sv` |
+| `n64_elab10.sh` (DE10 `sys_top.v` + `N64.sv`) | PASS |
+| `n64_elab.sh` | FAILED at 286d6ab (Icarus and `'{sd_lba}`); PASS after ac7f6b0, arms p1, p1-ddr1, p2, p1-noapost, no implicit net |
+| `n64_filelists.sh`, `n64_vhdl_rules.sh` (with `n64_copies.sh`), `n64_ram_sites.py` | PASS |
+| `lint-a5.sh --strict --allow-missing` | PASS: rule (1) and (2) clean on the 57 Verilog files read; (H) and (P) listed, not run (no baseline, no fit) |
+| Cyclone primitives in `files_de25.qip`'s files | none (two `lpm_*` hits are comments in `rtl/sdram.sv`) |
+| `n64_ram.sh` | PASS, 837,227 compares, 0 errors (with the narrower skip; 808,182 before) |
+| `n64_dcache.sh` | PASS, 236 runs, 0 failed |
+| `n64_small.sh` | PASS, Shiftreg 8 configurations 0 mismatches, multiplier 1,000,512 pairs 0 mismatches |
+| `n64_floor.sh` | PASS, tables equal `g1-floor.md` |
+| `n64_ioctl.sh` spi, de25-spi, fio | PASS (9239 events equal a3139ec's; GB 0 words lost, DE10 control loses 1176) |
+| `n64_sdram.sh` | PASS, planted faults caught |
+| `n64_split.sh` | PASS, the `rst`-from-`RESET` control hangs in cases 2 and 3 as required |
+| `n64_apost.sh` | PASS, all 5 criteria; the no-buffer and `rst`-from-`RESET` controls fail as required |
+| `n64_errbits.sh` | PASS |
+| `n64_fio.sh` | PASS (fio, hello, n64 arms; SPI and mailbox give equal RAM images; DE10 control loses words) |
+| `n64_ghdl_top.sh` | PASS (74 files, `n64top` elaborated), also after the `VI_linefetch` fix |
+
+### Defects found and fixed (ac7f6b0)
+
+1. `N64_DE25.sdc` cut `{*|emu|sdram_init_sr[0]}`, which matches nothing (the register is
+   `emu|sdram|sdram_init_sr`, T09), and `-nowarn` hid it: the lock crossing into the SDRAM controller would have
+   been timed. Fixed, and both lock false paths now post a critical warning unless they match one register.
+2. T07a's one negative site, `rtl/VI_linefetch.vhd:191`, fixed as T07a proposed (`unsigned(to_signed(...))`). It
+   is the DE10's wrap for every value (GHDL check); that Quartus 17 builds the old line as that wrap rests on
+   PSX 6fa3daa and is proven by the DE10 compile owed at T20 (or T02's, if run after this commit).
+3. `tb/de25/n64_elab.sh` (T01b's acceptance) did not pass on the tree. It now elaborates a bench copy without
+   the two assignment patterns, as `n64_elab10.sh` does, and has a `N64_DE25_NO_APOST` arm.
+4. `tb/de25/n64_ram_tb.sv` skipped every read within 40 ns (2.5 `clk_1x` cycles) of a write to its address, so a
+   read the cycle after a write was never compared. It now skips only the same-edge mixed-port case, the one
+   the originals leave undefined. No form changed; all pass.
+5. Comment rule: `de25/rtl/pll.sv` and `pll2.sv` had 3- and 4-line comments.
+
+### Reviewed and accepted as reported
+
+- T02's unguarded download-end fix (`ioctl_got_wr`, `ioctl_size`): checked against both `hps_io` texts. The new
+  one adds 2 to `ioctl_addr` at the end of every download; with data that equals a3139ec's value, with none it is
+  the size + 2. The fix changes only the no-data case. It is on both boards and in the base branch, so
+  `de10_same` does not see it: the DE10 compile owed for T02 is its proof on hardware tools.
+- T10's DE25 `ioctl_wait` hold, SNAC stub (inputs answer "no pad"), `'Z` line under `ifndef`, module-scope
+  initial values; T09's DQ wire and synchroniser; T08's PLL guards and lock net; T11/T11b's split and buffer
+  (no reset, reads only when drained; DDR3Mux never has a read outstanding when a write enters the buffer);
+  T25's generic (exact overflow test, default `'0'` drives constants); T12's qsf (PLL sites as SPEC 5.5).
+- The census corrections of T03 (`tdp_be` for RSP IMEM, 4 PI_DD sites, the extra sites) stand; T04 follows them.
+
+### Remaining failures and open items
+
+- **T02 acceptance** needs the DE10 Quartus 17 compile (not approved yet). It now also covers the
+  `VI_linefetch` and T25 shared-VHDL edits.
+- **T15 acceptance** needs the board run; the phase in `de25/core_mhz` stays 11500 ps until then.
+- **G0b acceptance (board)** and `de25/bench/g0-decision.md` need both boards.
+- **T12 (H)**: the baseline check runs only after `de25/tools/fetch-baseline.sh`; not run.
+- **Owed to T13**: M20K inference of every `n64_ram_a5` form and of the relay; the relay's 152 registers and its
+  timing lines (8.000 ns, 2.667 ns, no other `clk_2x`/`clk_93` path); the 12 skew groups at 125 MHz;
+  `powerup.txt` (split, buffer, relay at 0); whether Quartus Pro accepts `'{sd_lba}` and maps `Shiftreg_a5`.
+- **T06**: the multiplier is benched against `altmult_add` (no `altera_mult_add` model exists); R14 stays open.
+- **T07b**: GHDL needs a widened copy of `VI_overlay`'s port subtypes (`VI_videoout.vhd:625-647`); Quartus is
+  expected to accept the source. Not changed.
+- **Sign-loss class beyond the spec's grep** (review note): PSX 6fa3daa also found integer *comparisons* and
+  products whose operand came from a signed vector. T07a read every `to_unsigned(` but not those; the
+  `cpu_FPU` exponent tests (`MUL_exp_calc < 0` and the like) are of that shape. Owed: a GHDL-vs-Quartus Pro
+  netlist check at small width, as PSX did, if T13's build shows FPU or VI differences on the board.
+- **SDRAM controller (DE10 behaviour, found by T15's model)**: channel-1 writes put A10=1 on the first of two
+  WRITE commands; a refresh may come about 1 ns short of tWR+tRP. Decided by T15's board run.
+- Untracked iverilog core dumps (`core.*`) in the checkout root were deleted by the review.
+
+### Builds owed the owner's approval
+
+1. DE10 Quartus 17 compile of `de25-n64` (T02's acceptance; now also the shared VHDL edits of T25 and this
+   review).
+2. T13a `build.sh --ipgen-only` and T13b the first DE25 N64 build (DDRAM2 and the port-A buffer). All its
+   prerequisites (T03-T12, T11b, T18, T25) are merged with their benches passing.
+3. Later: the B3a test-only build (T16), T20's DE25 and DE10 builds.
+
+### Board runs needed (ask first)
+
+1. **T15**, DE25: `/mnt/source/de25-bench/T15/`: `./deploy.sh 8000 9500 11500 13000 14500`, then
+   `./run.sh 11500:180 9500:180 13000:180 8000:180 14500:180`, then fill `RESULTS.md`. Pass: 3 adjacent clean
+   phases; the middle one goes into `de25/core_mhz`. First digit B at every phase means the A10 problem above.
+2. **G0b**, DE25 and DE10: rbf files in `/mnt/source/de25-bench/G0b/de25/` and `.../de10/`, procedure in
+   `/mnt/source/de25-bench/G0b/README.md` (pages 0-4 per port, both input sizes; OSD "Page cycle" for unattended
+   screenshots). Results to `BENCH:ddrlat-<date>/RESULTS.md`, then `de25/bench/g0-decision.md`.
+3. **G0a**, DE10 rig: the release rbf with "DDR3 Delay" swept, attract demos of Super Mario 64 and GoldenEye
+   007, 10 minutes each (`de25/bench/g0a-de10.md`).
+
+### Pushed
+
+`de25-n64` and `de25-n64-de10base` to `fork` (mcfbytes/N64_MiSTer); MemTest_MiSTer `de25-memtest-ddrlat` and
+`de25-memtest-n64ctl` to its `fork` (mcfbytes/MemTest_MiSTer).
