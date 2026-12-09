@@ -374,3 +374,39 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   bench's `CONF_STR` "N64;;" is shorter than `confstr_rom`'s address.
 - Not covered: the board (B3a, R17); H3's order between ring 1 and the link (a host rule, not core logic); the
   start/end frames of the cart download over ring 1 in a real session (H3 keeps them on the link by default).
+
+## 2026-12-08 T11 (DDRAM2 split)
+
+- `N64.sv`, under `MISTER_DE25`: `n64top`'s `ddr3_*` ports go to `dds_*` nets. With `MISTER_DE25_DDRAM2` they feed
+  `de25_ddram_split` (A_LO `29'h0618_0000`, A_HI `29'h0800_0000`, `clk_2x`, `.rst(1'b0)`), A on `DDRAM_*`, B on
+  `DDRAM2_*`, `DDRAM2_CLK = clk_2x`. Without it (the fallback build) `dds_*` are wired straight to `DDRAM_*`. The
+  DE10 text is unchanged (`n64_de10_same.sh` passes, 4 macro sets for `N64.sv`).
+- Bench `tb/de25/n64_split.sh` + `n64_split_tb.sv`. **How the real DDR3Mux runs in Icarus:** GHDL's `synth
+  --out=verilog` turns `rtl/DDR3Mux.vhd` (with `SyncFifoFallThrough`, `use2Xclock='1'`) into a Verilog netlist each
+  run; the framework's `de25_ddram_split.sv` is used as it is. The netlist keeps the VHDL initial values; a VHDL
+  array port is flattened with element 0 in the most significant slice.
+- The clients are the nine request clients and five write FIFOs **as patterns**, not their RTL entities: burst
+  lengths and address areas from the client files (RSP 1-16 words, RDP 32/22/1-80, VI 0xB0/0x60/0x150, memorymux
+  1/2/4, the rest 1 word; RSP, RDP colour and Z, PI and VI framebuffer writes through DDR3Mux's FIFOs, the RSP's
+  `rspfifo_req` hold as `rtl/RSP.vhd:546-575`), each client in its own windows, driven on `clk_1x` with
+  `clk2xIndex` made as `n64top` makes it. A client reads its own writes only after its FIFO is empty.
+- Memory models keep `ddr_axi4`'s reset-request contract: a command taken while the request is high is answered as
+  one outside the window (write dropped, read answered with zeros, flagged to the checker), owed words are still
+  delivered. Random BUSY (15-20 %), first word 4-48 `clk_2x` with 1-2 % outliers of +200/+300, gaps between words.
+  Each model asserts that every address it takes is in its own window.
+- Results (400 ops per client): case 1, seeds 1-3, about 2,300 reads (56,000-58,000 words) and 10,000 writes per
+  seed, read streams of all 9 clients and 229,376 words of both memories equal to the one-memory reference and the
+  expected data. Case 2: a 2,048-word ROM copy completes under `RESET` with B busy (83,088 `clk_2x`), then mixed
+  traffic passes. Case 3: DDR3Mux back in `IDLE` 368 `clk_2x` after a 40-cycle pulse began at word 16 of a
+  0x150-word VI read. Case 4: 43 `clk_2x` after a pulse over a held write to A (dropped by the port), 166 after a
+  150-cycle pulse at word 240 of a 0x150 read (the READAGAIN part answered with zeros). Stated bound 4096 `clk_2x`;
+  after each pulse more than 55,000 read words are checked.
+- With the split's `rst` from `RESET` through 2 flops (PSX's form, `-DSPLIT_RST_RESET`): case 2 hangs at the first
+  ROM-copy read, case 3 does not reach `IDLE` (owed 0, state WAITREAD), case 4 hangs too; case 1 (no reset) passes.
+  The script fails unless cases 2 and 3 fail in this form.
+- The PIF upload and the cart download have no DDR side in the bench (the host writes the ROM into HPS memory and the
+  PIF ROM into block RAM); case 2 models the ROM copy as the savestate client's one-word reads of the fastload area
+  (`rtl/savestates.vhd:279-296`), not the `savestates` entity.
+- `n64_elab.sh` still fails at HEAD on `N64.sv`'s `'{sd_lba}` (T25's note). From a scratch copy without the two
+  patterns, p1 (split), p1-ddr1 (fallback) and p2 elaborate with no implicit net.
+- Owed to T13: the split's four registers (`wleft`, `wside`, `owed`, `rside`) at 0 in `<rev>.powerup.txt`.

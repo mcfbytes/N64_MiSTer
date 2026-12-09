@@ -686,6 +686,32 @@ wire [7:0] toPIF_data = 8'd0;
 assign DDRAM_CLK = clk_2x;
 //assign DDRAM_CLK = clk_1x;
 
+`ifdef MISTER_DE25
+// The core's DDR master (dds_*). With DDRAM2: RDRAM and the read-behind word on DDRAM2 (B), the rest on DDRAM (A).
+wire        dds_busy, dds_dout_ready, dds_rd, dds_we;
+wire  [7:0] dds_burstcnt, dds_be;
+wire [28:0] dds_addr;
+wire [63:0] dds_dout, dds_din;
+`ifdef MISTER_DE25_DDRAM2
+// Never reset (de25/SPEC.md 2.3): DDR3Mux has no reset and waits in WAITREAD for every word it is owed.
+de25_ddram_split #(.A_LO(29'h0618_0000), .A_HI(29'h0800_0000)) ddr_split
+(
+   .clk(clk_2x), .rst(1'b0),
+   .m_addr(dds_addr), .m_burstcnt(dds_burstcnt), .m_busy(dds_busy), .m_dout(dds_dout),
+   .m_dout_ready(dds_dout_ready), .m_rd(dds_rd), .m_din(dds_din), .m_be(dds_be), .m_we(dds_we),
+   .a_addr(DDRAM_ADDR), .a_burstcnt(DDRAM_BURSTCNT), .a_busy(DDRAM_BUSY), .a_dout(DDRAM_DOUT),
+   .a_dout_ready(DDRAM_DOUT_READY), .a_rd(DDRAM_RD), .a_din(DDRAM_DIN), .a_be(DDRAM_BE), .a_we(DDRAM_WE),
+   .b_addr(DDRAM2_ADDR), .b_burstcnt(DDRAM2_BURSTCNT), .b_busy(DDRAM2_BUSY), .b_dout(DDRAM2_DOUT),
+   .b_dout_ready(DDRAM2_DOUT_READY), .b_rd(DDRAM2_RD), .b_din(DDRAM2_DIN), .b_be(DDRAM2_BE), .b_we(DDRAM2_WE)
+);
+assign DDRAM2_CLK = clk_2x;
+`else
+assign DDRAM_ADDR = dds_addr;  assign DDRAM_BURSTCNT = dds_burstcnt; assign DDRAM_RD = dds_rd;
+assign DDRAM_DIN = dds_din;    assign DDRAM_BE = dds_be;             assign DDRAM_WE = dds_we;
+assign dds_busy = DDRAM_BUSY;  assign dds_dout = DDRAM_DOUT;         assign dds_dout_ready = DDRAM_DOUT_READY;
+`endif
+`endif
+
 n64top 
 #(
 `ifdef MISTER_DE25
@@ -762,6 +788,17 @@ n64top
    .pifrom_wren       (pifrom_wren     ),
                       
    // RDRAM           
+`ifdef MISTER_DE25
+   .ddr3_BUSY         (dds_busy        ),
+   .ddr3_BURSTCNT     (dds_burstcnt    ),
+   .ddr3_ADDR         (dds_addr        ),
+   .ddr3_DOUT         (dds_dout        ),
+   .ddr3_DOUT_READY   (dds_dout_ready  ),
+   .ddr3_RD           (dds_rd          ),
+   .ddr3_DIN          (dds_din         ),
+   .ddr3_BE           (dds_be          ),
+   .ddr3_WE           (dds_we          ),
+`else
    .ddr3_BUSY         (DDRAM_BUSY      ),
    .ddr3_BURSTCNT     (DDRAM_BURSTCNT  ),
    .ddr3_ADDR         (DDRAM_ADDR      ),
@@ -771,6 +808,7 @@ n64top
    .ddr3_DIN          (DDRAM_DIN       ),
    .ddr3_BE           (DDRAM_BE        ),
    .ddr3_WE           (DDRAM_WE        ),
+`endif
                       
    // ROM+SRAM+FLASH  
    .cartAvailable     (cart_loaded       ),
