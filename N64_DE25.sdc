@@ -2,7 +2,7 @@
 # The N64 core's own constraints on the DE25-Nano (de25/SPEC.md 3.6), read after the shell's.
 # Core clocks: de25_pll_core outclk0..3 (clk_1x, clk_93, clk_2x, SDRAM_CLK), one VCO, so related and timed as such.
 # clk_vid is de25_pll_vid (NTSC) or de25_pll_vid_alt (PAL) through a selector: asynchronous to the core, and the
-# two exclusive. Nothing is cut between clk_1x, clk_93 and clk_2x; the datacache relay's constraints come with T05.
+# two exclusive. Nothing is cut between clk_1x, clk_93 and clk_2x; the datacache relay's one exception is below.
 set n64_core [get_clocks -nowarn {*|emu|pll|pll_core|de25_pll_core_outclk*}]
 set n64_ntsc [get_clocks -nowarn {*|emu|pll2|pll_vid|de25_pll_vid_outclk*}]
 set n64_pal  [get_clocks -nowarn {*|emu|pll2|pll_vid_alt|de25_pll_vid_alt_outclk*}]
@@ -17,3 +17,17 @@ if {[get_collection_size $n64_core] == 0 || [get_collection_size $n64_ntsc] == 0
 set_false_path -to [get_registers -nowarn {*|emu|sdram_init_sr[0]}]
 # the three PLLs' locked, two flops into clk_1x (N64.sv: pll_unlocked_sr)
 set_false_path -to [get_registers -nowarn {*|emu|pll_unlocked_sr[0]}]
+
+# The data cache relay (de25/bench/t05-dcache.md): n64rl_xa/xd/xt load at the frame's 24 and 0 ns clk_2x edges only,
+# so clk_93 samples them 8 ns or more later. 8 lanes x (10 + 8 + 1); n64rl_t93 -> n64rl_ps has no exception.
+set n64_rl  [get_registers -nowarn {*n64rl_xa[*] *n64rl_xd[*] *n64rl_xt}]
+set n64_c93 [get_clocks -nowarn {*|emu|pll|pll_core|de25_pll_core_outclk1}]
+if {[get_collection_size $n64_rl] == 0 || [get_collection_size $n64_c93] != 1} {
+	post_message -type critical_warning "N64_DE25.sdc: no data cache relay register *n64rl_xa/xd/xt or no clk_93: the relay is timed at 2.667 ns"
+} else {
+	if {[get_collection_size $n64_rl] != 152} {
+		post_message -type critical_warning "N64_DE25.sdc: [get_collection_size $n64_rl] data cache relay registers, 152 expected"
+	}
+	post_message -type info "N64_DE25.sdc: data cache relay, [get_collection_size $n64_rl] registers to clk_93 at 8.000 ns"
+	set_max_delay -from $n64_rl -to $n64_c93 8.000
+}

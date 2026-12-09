@@ -263,3 +263,24 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
 - **Deviation:** the spec says "fix those that can be negative". I did not edit the shared file, because the task
   asked for verdicts flagged for review and the edit is a DE10 behaviour question (`n64_de10_same.sh` reads Verilog
   only). One line, to be applied with the review.
+
+## 2026-12-08 T05
+
+- The relay as section 5.4 describes it, in `dpram`'s `DCACHE` branch (`de25/rtl/n64_ram_a5.vhd`, generate
+  `gDcache`), names prefixed `n64rl_`. Design, crossings, bench and results: `de25/bench/t05-dcache.md`.
+- Obligation 2 failed: the CPU reads a word at the very `clk93` edge the relay writes it (margin 0, 23496 of
+  425648 used reads; `FASTRAM` 1 at every L). The word was always in `n64rl_x`, so the spec's step 3 applies:
+  forwarding from `n64rl_xd` to `q_b` through `n64rl_fd`/`n64rl_fs`, under the same 8.000 ns exception. The
+  `cpu_datacache` fallback is not used.
+- Obligation 1 is checked as: all outputs equal on every edge, `read_data` equal on every used read, and every
+  other `read_data` difference inside a relay window. A literal compare of `q_b` on every edge cannot pass, since
+  the DE10 RAM has a fill's word before the relay writes it.
+- The relay RAM is `n64_a5_tdp` (T04's SV form) on `clock_b`. GHDL cannot read SV, so the bench uses a VHDL model
+  of it, `tb/de25/n64_a5_tdp_model.vhd`; T04's bench is what ties the SV module to Intel's model.
+- The relay's sim-only log and assertions (package `n64_ram_a5_sim`, processes `simA`/`simB`) sit in the RTL file
+  under `translate_off`: GHDL 5.0.1 here fails on VHDL-2008 external names, so the bench reads them via a shared
+  protected variable.
+- SDC: one `set_max_delay 8.000` from `n64rl_xa`/`n64rl_xd`/`n64rl_xt` to clk_93, a critical warning when the
+  registers or the clock are missing or the count is not 152. `n64rl_t93 -> n64rl_ps` has no exception.
+- `de25/bench/t04-ram.md`'s `DCACHE` row now points to T05.
+- Owed at T13: M20K inference, the 152-register match, the timing report lines (t05-dcache.md "Owed").

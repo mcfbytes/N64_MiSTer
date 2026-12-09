@@ -14,7 +14,7 @@ the SV file by its generics, from a shape table; a shape that is in no table sto
 |---|---|---|---|---|
 | `dpram` | `TDP` | (5,16), (8,8) | `PI_DD.vhd` 949-976, `RSP.vhd:741` | `n64_a5_tdp`: one clock, both ports read and write |
 | `dpram` | `SDP` | (5,64), (6,32), (8,16), (9,22), (11,24) | `RDP.vhd` 800, 927 (clk2x to clk1x), 1063, 1091; `RDRAMRegs.vhd:39`; `cpu_datacache.vhd:164` (tag, clk93); `VI_videoout.vhd` 496, 564 (clk1x to clk_vid) | `n64_a5_sdp`: A writes on `clock_a`, B reads on `clock_b` |
-| `dpram` | `DCACHE` | (10,8) | `cpu_datacache.vhd:249` | T05 (the relay); in T04 elaboration fails naming T05 |
+| `dpram` | `DCACHE` | (10,8) | `cpu_datacache.vhd:249` | T05's relay (`de25/bench/t05-dcache.md`): `n64_a5_tdp` on `clock_b`, A's writes relayed from `clock_a` |
 | `dpram_1clk` | none | any | no site | `n64_a5_tdp` |
 | `dpram_dif` | `TDP_MW` | (4,32,6,8), (7,32,8,16), (9,32,11,8) | `PIF.vhd` 331, 1201; `savemem.vhd:295` | `n64_a5_tdp_mixed`: lanes of `n64_a5_tdp`, A the wide port |
 | `dpram_dif` | `SDP` | (6,16,5,32), (6,32,10,2), (8,32,8,32), (9,64,10,32), (10,64,11,32), (10,64,12,16), (11,64,12,32) | `PI.vhd:954` (narrow write, wide read); `VI_videoout.vhd` 379, 355; `RDP.vhd` 1160, 1183, 1114, 1137; `cpu_instrcache.vhd:163` | `n64_a5_sdp` |

@@ -88,9 +88,114 @@ package n64_ram_a5_pkg is
 end package;
 
 
+-- synthesis translate_off
+-- Simulation only: what the data cache relay took, wrote and read, for tb/de25/n64_dcache_tb.vhd's checks.
 library ieee;
 use ieee.std_logic_1164.all;
+
+package n64_ram_a5_sim is
+	type t_n64_relay_log is protected
+		procedure take(a : natural; phase : natural);
+		procedure wrote(a : natural; t : time);
+		procedure read_at(a : natural; t : time);
+		procedure occupancy(n : natural);
+		procedure locked;
+		procedure error(m : string);
+		procedure margin_write(d : time);
+		impure function t_take(a : natural) return time;
+		impure function t_wrote(a : natural) return time;
+		impure function pending(a : natural) return boolean;
+		impure function addr_at(t : time) return integer;
+		impure function max_occupancy return natural;
+		impure function lock_time return time;
+		impure function errors return natural;
+		impure function relayed return natural;
+		impure function phases(word, phase : natural) return natural;
+		impure function min_margin_write return time;
+	end protected;
+	shared variable n64_relay_log : t_n64_relay_log;
+end package;
+
+package body n64_ram_a5_sim is
+	type t_n64_relay_log is protected body
+		type t_times is array(0 to 1023) of time;
+		type t_flags is array(0 to 1023) of boolean;
+		type t_ring_t is array(0 to 7) of time;
+		type t_ring_a is array(0 to 7) of integer;
+		type t_hist is array(0 to 1, 0 to 3) of natural;
+		variable tt, tw   : t_times := (others => -1 ns);
+		variable pend     : t_flags := (others => false);
+		variable ring_t   : t_ring_t := (others => -1 ns);
+		variable ring_a   : t_ring_a := (others => -1);
+		variable ri       : natural := 0;
+		variable occ_max  : natural := 0;
+		variable lock_t   : time := -1 ns;
+		variable nerr     : natural := 0;
+		variable nrel     : natural := 0;
+		variable hist     : t_hist := (others => (others => 0));
+		variable mw       : time := time'high;
+
+		procedure error(m : string) is
+		begin
+			nerr := nerr + 1;
+			if nerr <= 10 then report "n64_ram_a5 relay: " & m severity error; end if;
+		end procedure;
+		procedure take(a : natural; phase : natural) is
+		begin
+			if tt(a) = now then return; end if;   -- the other lanes
+			if pend(a) then error("two words for one address in flight"); end if;
+			tt(a) := now; pend(a) := true; nrel := nrel + 1;
+			hist(a mod 2, phase) := hist(a mod 2, phase) + 1;
+		end procedure;
+		procedure wrote(a : natural; t : time) is
+		begin
+			if pend(a) then tw(a) := t; pend(a) := false; end if;
+		end procedure;
+		procedure read_at(a : natural; t : time) is
+		begin
+			if ring_t(ri) = t then ring_a(ri) := a; return; end if;
+			ri := (ri + 1) mod 8; ring_t(ri) := t; ring_a(ri) := a;
+		end procedure;
+		procedure occupancy(n : natural) is
+		begin
+			if n > occ_max then occ_max := n; end if;
+		end procedure;
+		procedure locked is
+		begin
+			if lock_t < 0 ns then lock_t := now; end if;
+		end procedure;
+		procedure margin_write(d : time) is
+		begin
+			if d < mw then mw := d; end if;
+		end procedure;
+		impure function t_take(a : natural) return time is begin return tt(a); end function;
+		impure function t_wrote(a : natural) return time is begin return tw(a); end function;
+		impure function pending(a : natural) return boolean is begin return pend(a); end function;
+		impure function addr_at(t : time) return integer is
+		begin
+			for i in 0 to 7 loop
+				if ring_t(i) = t then return ring_a(i); end if;
+			end loop;
+			return -1;
+		end function;
+		impure function max_occupancy return natural is begin return occ_max; end function;
+		impure function lock_time return time is begin return lock_t; end function;
+		impure function errors return natural is begin return nerr; end function;
+		impure function relayed return natural is begin return nrel; end function;
+		impure function phases(word, phase : natural) return natural is begin return hist(word, phase); end function;
+		impure function min_margin_write return time is begin return mw; end function;
+	end protected body;
+end package body;
+-- synthesis translate_on
+
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 use work.n64_ram_a5_pkg.all;
+-- synthesis translate_off
+use work.n64_ram_a5_sim.all;
+-- synthesis translate_on
 
 entity dpram is
 	generic (
@@ -151,9 +256,154 @@ begin
 		q_a <= (others => '0');
 	end generate;
 
+	-- The relay of de25/bench/t05-dcache.md: B and the relay port share one clock_b RAM; A's writes reach the
+	-- relay port through two holding registers and n64rl_x, loaded only at the frame's 24 and 0 ns clock_a edges.
 	gDcache : if DCACHE generate
-		assert false report "n64_ram_a5: dpram(10,8) is the CPU data cache on two clocks; its form is task T05"
-			severity failure;
+		type t_hold is array(0 to 1) of std_logic_vector(addr_width+data_width-1 downto 0);
+		signal n64rl_t93  : std_logic := '0';
+		signal n64rl_seen : std_logic := '0';
+		signal n64rl_hit  : std_logic;
+		signal n64rl_we   : std_logic;
+		signal n64rl_fs   : std_logic := '0';
+		signal n64rl_fd   : std_logic_vector(data_width-1 downto 0) := (others => '0');
+		signal n64rl_q    : std_logic_vector(data_width-1 downto 0);
+		signal n64rl_ps   : std_logic := '0';
+		signal n64rl_ps_d : std_logic := '0';
+		signal n64rl_p2x  : unsigned(1 downto 0) := "00";
+		signal n64rl_arm  : std_logic := '0';
+		signal n64rl_lock : std_logic := '0';
+		signal n64rl_h    : t_hold := (others => (others => '0'));
+		signal n64rl_hn   : integer range 0 to 2 := 0;
+		signal n64rl_xa   : std_logic_vector(addr_width-1 downto 0) := (others => '0');
+		signal n64rl_xd   : std_logic_vector(data_width-1 downto 0) := (others => '0');
+		signal n64rl_xt   : std_logic := '0';
+	begin
+		-- clock_a: n64rl_ps repeats at the edge aligned with clock_b (mark); n64rl_p2x counts the frame from it
+		process (clock_a)
+			variable h    : t_hold;
+			variable n    : integer range 0 to 2;
+			variable w    : boolean;
+			variable take : boolean;
+		begin
+			if rising_edge(clock_a) then
+				n64rl_ps   <= n64rl_t93;
+				n64rl_ps_d <= n64rl_ps;
+				if n64rl_ps = n64rl_ps_d then
+					n64rl_p2x <= "01";
+					n64rl_arm <= '1';
+					if n64rl_p2x = 0 and n64rl_arm = '1' then n64rl_lock <= '1'; else n64rl_lock <= '0'; end if;
+				else
+					n64rl_p2x <= n64rl_p2x + 1;
+					if n64rl_p2x = 0 then n64rl_lock <= '0'; end if;
+				end if;
+
+				h    := n64rl_h;
+				n    := n64rl_hn;
+				w    := wren_a = '1' and clken_a = '1';
+				take := n64rl_lock = '1' and n64rl_p2x(1) = '1' and (n > 0 or w);
+				if take then
+					if n > 0 then
+						n64rl_xa <= h(0)(addr_width+data_width-1 downto data_width);
+						n64rl_xd <= h(0)(data_width-1 downto 0);
+						h(0) := h(1);
+						n    := n - 1;
+					else
+						n64rl_xa <= address_a;
+						n64rl_xd <= data_a;
+						w        := false;
+					end if;
+					n64rl_xt <= not n64rl_xt;
+				end if;
+				if w and n < 2 then
+					h(n) := address_a & data_a;
+					n    := n + 1;
+				end if;
+				n64rl_h  <= h;
+				n64rl_hn <= n;
+			end if;
+		end process;
+
+		n64rl_we  <= n64rl_xt xor n64rl_seen;
+		n64rl_hit <= '1' when n64rl_xa = address_b else '0';
+
+		process (clock_b)
+		begin
+			if rising_edge(clock_b) then
+				n64rl_t93  <= not n64rl_t93;
+				n64rl_seen <= n64rl_xt;
+			end if;
+		end process;
+
+		-- port a: the relay, write only; port b: the original port B
+		ram : n64_a5_tdp
+			generic map (AW => addr_width, BYTES => 1, BSIZE => data_width)
+			port map (clk => clock_b,
+			          en_a => '1', addr_a => n64rl_xa, d_a => n64rl_xd, we_a => n64rl_we, be_a => "1", q_a => open,
+			          en_b => clken_b, addr_b => address_b, d_b => data_b, we_b => wren_b, be_b => "1", q_b => n64rl_q);
+
+		-- port B reads the relay's word written at the same edge from n64rl_x (de25/bench/t05-dcache.md)
+		process (clock_b)
+		begin
+			if rising_edge(clock_b) then
+				if clken_b = '1' then
+					n64rl_fs <= n64rl_we and n64rl_hit;
+					n64rl_fd <= n64rl_xd;
+				end if;
+			end if;
+		end process;
+
+		q_b <= n64rl_fd when n64rl_fs = '1' else n64rl_q;
+		q_a <= (others => '0');
+
+		-- synthesis translate_off
+		simA : process (clock_a)
+			variable full : boolean;
+		begin
+			if rising_edge(clock_a) then
+				full := n64rl_hn = 2 and wren_a = '1' and clken_a = '1' and
+				        not (n64rl_lock = '1' and n64rl_p2x(1) = '1');
+				if full then n64_relay_log.error("holding registers overflow"); end if;
+				if n64rl_lock = '1' and ((n64rl_ps = n64rl_ps_d) /= (n64rl_p2x = 0)) then
+					n64_relay_log.error("phase mark not every 4 clock_a cycles");
+				end if;
+				if n64rl_lock = '1' then n64_relay_log.locked; end if;
+				if wren_a = '1' and clken_a = '1' then
+					n64_relay_log.take(to_integer(unsigned(address_a)), to_integer(n64rl_p2x + 1));
+				end if;
+				n64_relay_log.occupancy(n64rl_hn);
+			end if;
+		end process;
+
+		simB : process
+			variable a    : natural;
+			variable wb   : boolean;
+			variable rw   : boolean;
+			variable ra   : natural;
+			variable t    : time;
+		begin
+			wait until rising_edge(clock_b);
+			t  := now;
+			a  := to_integer(unsigned(address_b));
+			wb := wren_b = '1' and clken_b = '1';
+			rw := n64rl_we = '1';
+			ra := to_integer(unsigned(n64rl_xa));
+			if n64rl_xt'last_event < 8 ns or n64rl_xa'last_event < 8 ns or n64rl_xd'last_event < 8 ns then
+				n64_relay_log.error("n64rl_x changed less than 8 ns before a clock_b edge");
+			end if;
+			if rw and n64rl_lock = '0' and n64_relay_log.lock_time < 0 ns then
+				n64_relay_log.error("n64rl_x loaded before the phase locked");
+			end if;
+			wait for 1 ps;
+			if clken_b = '1' then n64_relay_log.read_at(a, t); end if;
+			if wb and (n64_relay_log.pending(a) or (rw and ra = a)) then
+				n64_relay_log.error("port B writes a word the relay has not written yet");
+			elsif wb and n64_relay_log.t_wrote(a) >= 0 ns then
+				n64_relay_log.margin_write(t - n64_relay_log.t_wrote(a));
+			end if;
+			if rw then n64_relay_log.wrote(ra, t); end if;
+		end process;
+		-- synthesis translate_on
+
 	end generate;
 
 end a5;
