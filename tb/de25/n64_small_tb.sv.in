@@ -1,0 +1,18 @@
+// Template for n64_small.sh: Shiftreg_a5 against altshift_taps (as rtl/Shiftreg.vhd instantiates it).
+module tb_sr@N@;
+	reg clk = 0, en = 1; reg [@BITS@-1:0] din = 0;
+	wire [@BITS@-1:0] dut, ref_o; wire [@BITS@*1-1:0] taps;
+	sr_w@N@ d (.clk(clk), .clk_en(en), .data_in(din), .data_out(dut));
+	altshift_taps #(.number_of_taps(1), .tap_distance(@DEPTH@), .width(@BITS@), .lpm_hint("@HINT@"), .lpm_type("altshift_taps"))
+		r (.aclr(1'b0), .sclr(1'b0), .clken(en), .clock(clk), .shiftin(din), .shiftout(ref_o), .taps(taps));
+	always #5 clk = ~clk;
+	integer i, bad = 0, seed = @N@ + 1;
+	initial begin
+		for (i = 0; i < 20000; i = i + 1) begin
+			@(negedge clk);
+			if (dut !== ref_o) begin bad = bad + 1; if (bad < 4) $display("MISMATCH sr@N@ i=%0d dut=%h ref=%h", i, dut, ref_o); end
+			din = $random(seed); en = (i < 40) ? 1'b1 : (($random(seed) & 3) != 0);
+		end
+		$display("%s sr@N@ USE_BRAM=@UB@ DEPTH=@DEPTH@ BITS=@BITS@ cycles=20000 mismatches=%0d", bad ? "FAIL" : "PASS", bad);
+	end
+endmodule
