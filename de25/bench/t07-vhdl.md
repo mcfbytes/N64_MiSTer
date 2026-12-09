@@ -1,6 +1,7 @@
 # T07a: VHDL sign-loss audit
 
-Status: list and verdicts by the T07a worker (Tier S), **for Opus review**. No file under `rtl/` was edited.
+Status: list and verdicts by the T07a worker (Tier S), reviewed in the wave-1 review: verdicts confirmed, and the
+one fix below applied to `rtl/VI_linefetch.vhd:191`.
 
 ## Question
 
@@ -47,7 +48,7 @@ types and the guards cited. "Safe" means the integer cannot be negative.
   `VI_ORIGIN` at the bottom of RDRAM, or at 0 while the VI is on, gets it. Reachable. INFERRED; no trace was run.
 - On Quartus 17 the result is the 28-bit two's-complement wrap (the address `0xFFFxxxx`). INFERRED, not
   checked on any compile; it is what makes the fix below behaviour-preserving.
-- Proposed fix, not applied:
+- Fix, applied by the wave-1 review:
   `rdram_address <= unsigned(to_signed(to_integer("0000" & VI_ORIGIN) + to_integer(ram_offset), rdram_address'length));`
   `to_signed` accepts a negative integer and the `unsigned()` cast reinterprets the same 28 bits. It is
   identical to the wrap for every value, so DE10 behaviour is unchanged in a simulator that does not trap.
@@ -70,4 +71,6 @@ types and the guards cited. "Safe" means the integer cannot be negative.
 
 One site can be negative: `VI_linefetch.vhd:191`. Everything else is safe or not a site. The spec's rule is
 "fix only sites where the integer can be negative", so the fix list has one entry. It touches a shared VHDL
-file, so it is left for the reviewer rather than applied here.
+file, so it was left for the reviewer, who applied it. A GHDL check over 100,000 operand pairs (16,617 negative
+sums) gave the fixed line equal to the 29-bit vector sum's low 28 bits, and to the old line for every sum >= 0.
+That Quartus 17 builds the old line as that wrap is PSX 6fa3daa's finding, not re-checked by a compile here.

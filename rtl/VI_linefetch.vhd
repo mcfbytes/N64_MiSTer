@@ -188,7 +188,7 @@ begin
                   
                when REQUESTLINE =>
                   state           <= WAITDONE;
-                  rdram_address   <= to_unsigned(to_integer("0000" & VI_ORIGIN) + to_integer(ram_offset), rdram_address'length);
+                  rdram_address   <= unsigned(to_signed(to_integer("0000" & VI_ORIGIN) + to_integer(ram_offset), rdram_address'length));
                   ram_offset      <= ram_offset + to_integer(lineWidth);
                   rdram_finished  <= '1';
                   rdram9_finished <= '1';

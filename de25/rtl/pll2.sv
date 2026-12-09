@@ -18,10 +18,8 @@
 
 `default_nettype none
 
-// The module N64.sv instantiates as `pll2` under MISTER_DE25: clk_vid from one of two fixed IOPLLs and a selector.
-//   de25_pll_vid     (de25/vid_mhz)      48.684211 MHz, NTSC, +49.14 ppm from 48.6818182
-//   de25_pll_vid_alt (de25/vid_alt_mhz)  49.655172 MHz, PAL, -27.34 ppm from 49.65653
-// MPAL selects the NTSC PLL (SPEC 3.4). Both sit at HVIO sites on PLL_REFCLK, never on CLK_50M.
+// N64.sv's `pll2` under MISTER_DE25: clk_vid from de25_pll_vid (NTSC) or de25_pll_vid_alt (PAL) by a selector,
+// both fixed IOPLLs at HVIO sites on PLL_REFCLK (rates and ppm: de25/SPEC.md 3.2, MPAL 3.4).
 
 module pll2
 (

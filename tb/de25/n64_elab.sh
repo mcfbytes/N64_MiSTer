@@ -6,13 +6,14 @@
 #   p1        phase 1 (the first board build)
 #   p1-ddr1   phase 1 without MISTER_DE25_DDRAM2 (the fallback build: the core's RAM on DDRAM)
 #   p2        phase 1 plus every phase 2 macro
+#   p1-noapost phase 1 with N64_DE25_NO_APOST (port A straight through, fit lever 7)
 # A module the DE25 files do not define yet (pll, pll2, pll_cfg_small) is stubbed and listed as STUBBED; an
 # implicit net, or any compile error, fails the arm. Missing GHDL (it makes sys/ascal's netlist) exits 2.
 # usage: tb/de25/n64_elab.sh [ARM...]     env: DE25_TB_OUT (default tb/out/de25), DE25_TB_IMAGE (host without iverilog >= 12)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
-ARMS=${*:-p1 p1-ddr1 p2}
+ARMS=${*:-p1 p1-ddr1 p2 p1-noapost}
 mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	if command -v ghdl >/dev/null && { [ ! -f "$O/ascal_nl.v" ] || [ sys/ascal.vhd -nt "$O/ascal_nl.v" ]; }; then
@@ -31,6 +32,13 @@ printf '`define BUILD_DATE "000000"' > "$O/build_id.v"
 
 # bench copies, as tb/de25/top.sh makes them: ddr_svc with ram_bcnt a reg, osd.v with zeroed registers, ascal's netlist
 sed 's/^\(\toutput\)  \[7:0\] ram_bcnt,/\1 reg [7:0] ram_bcnt,/' sys/ddr_svc.sv > "$O/ddr_svc_tb.sv"
+# Icarus cannot elaborate a3139ec's .sd_lba('{sd_lba}) and .sd_buff_din('{sd_buff_din}); the copy drops both
+python3 -I - N64.sv "$O/N64.sv" <<'PYEOF'
+import re, sys
+t, n = re.subn(r"\.(sd_lba|sd_buff_din)\('\{\w+\}\),", '', open(sys.argv[1]).read())
+assert n == 2, n
+open(sys.argv[2], 'w').write(t)
+PYEOF
 python3 -I - sys/osd.v "$O/osd_tb.v" "$O/ascal_nl.v" "$O/ascal_wrap.sv" <<'PYEOF'
 import re, sys
 src, dst, nl, wrap = sys.argv[1:5]
@@ -152,7 +160,7 @@ SRC="$O/de25_stubs_n64.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb
  sys/ocram_blk_req.sv sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/de25_lp4b.sv
  sys/de25/de25_ddram_split.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_sdram_clk.sv sys/de25/de25_h2f_ram.sv
  sys/scanlines.v sys/shadowmask.sv sys/math.sv $O/osd_tb.v $O/ddr_svc_tb.sv $O/ascal_wrap.sv $O/ascal_nl.v
- N64.sv rtl/sdram.sv rtl/savestate_ui.sv rtl/N64_SNAC.v $O/n64top_stub.sv $O/n64_elab_stubs.sv $DESRC"
+ $O/N64.sv rtl/sdram.sv rtl/savestate_ui.sv rtl/N64_SNAC.v $O/n64top_stub.sv $O/n64_elab_stubs.sv $DESRC"
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
 BASE="-DDE25_PIX_TX_PS=$TXPS -DMISTER_DE25 -DMISTER_LW -DMISTER_DE25_VIDEO -DMISTER_LW_PAD -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_FIO
  -DMISTER_OCRAM_FIO_GAP=5 -DMISTER_FB -DMISTER_DOWNSCALE_NN -DMISTER_DISABLE_ALSA -DMISTER_DISABLE_YC
@@ -166,6 +174,7 @@ for arm in $ARMS; do
 		p1) D="$BASE $DDR2";;
 		p1-ddr1) D="$BASE";;
 		p2) D="$BASE $DDR2 $P2";;
+		p1-noapost) D="$BASE $DDR2 -DN64_DE25_NO_APOST";;
 		*) echo "n64_elab: unknown arm $arm" >&2; exit 2;;
 	esac
 	# shellcheck disable=SC2086

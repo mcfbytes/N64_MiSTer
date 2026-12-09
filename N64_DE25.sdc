@@ -13,10 +13,15 @@ if {[get_collection_size $n64_core] == 0 || [get_collection_size $n64_ntsc] == 0
 	set_clock_groups -logically_exclusive -group $n64_ntsc -group $n64_pal
 }
 
-# the core PLL's locked, two flops into the SDRAM clock domain (N64.sv: sdram_init_sr; T09 adds it)
-set_false_path -to [get_registers -nowarn {*|emu|sdram_init_sr[0]}]
-# the three PLLs' locked, two flops into clk_1x (N64.sv: pll_unlocked_sr)
-set_false_path -to [get_registers -nowarn {*|emu|pll_unlocked_sr[0]}]
+# PLL locked into clk_1x through two flops: rtl/sdram.sv's sdram_init_sr and N64.sv's pll_unlocked_sr
+foreach n64_sr {{*|emu|sdram|sdram_init_sr[0]} {*|emu|pll_unlocked_sr[0]}} {
+	set n64_r [get_registers -nowarn $n64_sr]
+	if {[get_collection_size $n64_r] == 1} {
+		set_false_path -to $n64_r
+	} else {
+		post_message -type critical_warning "N64_DE25.sdc: [get_collection_size $n64_r] registers match $n64_sr, 1 expected"
+	}
+}
 
 # The data cache relay (de25/bench/t05-dcache.md): n64rl_xa/xd/xt load at the frame's 24 and 0 ns clk_2x edges only,
 # so clk_93 samples them 8 ns or more later. 8 lanes x (10 + 8 + 1); n64rl_t93 -> n64rl_ps has no exception.

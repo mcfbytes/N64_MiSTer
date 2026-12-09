@@ -18,9 +18,8 @@
 
 `default_nettype none
 
-// The module N64.sv instantiates as `pll` under MISTER_DE25: de25_pll_core from de25/core_mhz, one VCO, 50 MHz in.
-// outclk_0 clk_1x 62.5, outclk_1 clk_93 93.75, outclk_2 clk_2x 125, outclk_3 62.5 at the swept phase (SDRAM_CLK).
-// refclk is CLK_50M, which has no edge before the release: `por` holds the IOPLL in reset until 15 cycles later.
+// N64.sv's `pll` under MISTER_DE25: de25_pll_core (de25/core_mhz) gives clk_1x, clk_93, clk_2x and the SDRAM clock.
+// refclk is CLK_50M, with no edge before the release: `por` holds the IOPLL in reset until 15 cycles after it.
 
 module pll
 (

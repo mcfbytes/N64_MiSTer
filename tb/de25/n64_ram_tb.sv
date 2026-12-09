@@ -40,7 +40,7 @@ module cmp_unit;
 	endtask
 endmodule
 
-`define SKIP 40.0
+`define SKIP 1.0   // skip only a read at the edge of a write to its address by the other port
 
 // dpram, one clock, both ports write: n64_a5_tdp.
 module case_tdp #(parameter AW = 5, DW = 16, parameter string NAME = "tdp") (input clk);
