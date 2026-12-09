@@ -127,3 +127,36 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   `mem_done`); the extra 3 are the request register, the count's last step and the `mem_done` register.
 - `N64_FLOOR_REV=a3139ec` takes the four rtl files from that commit, for T25's equality check; it passes today.
   A planted change (memorymux floor 15 to 16) makes the table comparison fail.
+
+## 2026-12-08 T02 (N64.sv on the new sys/)
+
+- `N64.sv`'s port list is `` `include "sys/emu_ports.vh" ``. Every port a3139ec's list declared is still there; the
+  include adds `LFB_FMT`, `LFB_BASE`, `LFB_WIDTH`, `LFB_HEIGHT`, `LFB_STRIDE` (inputs, unused by N64) and the DE25
+  ports, and `HPS_BUS` is `[45:0]` (`[383:0]` with `MISTER_LW`). Every `hps_io` port `N64.sv` connects exists.
+- **Deviation: the download-end value did change (R8), and `N64.sv` now corrects it.** Since Template 7768007,
+  `hps_io` ends a download that carried no data word at the address the start frame set **plus 2** (it adds 2 at
+  the end, where a3139ec's copied its running `addr`). Stock Main sends the cart, disk and IPL that way
+  (`user_io_set_download(1, size)` then `user_io_set_download(0)`), so the cart's `romcopy_size` read size + 2.
+  `rtl/PI.vhd:485, 702, 926` take it as the cart's end, so 2 bytes past the ROM would read as ROM. Downloads with
+  data (PIF, GB ROM) end at the same value as before.
+  - The fix, unguarded (it is T02's change, both boards): `ioctl_got_wr` is set by any `ioctl_wr` and cleared at a
+    download's start; `ioctl_size = ioctl_got_wr ? ioctl_addr : ioctl_addr - 2` replaces `ioctl_addr` in the
+    index 1, 3 and 5 end terms (`romcopy_size`, `cart_loaded`, `ddDisk_loaded`, `ddIpl_loaded`).
+  - Bench `tb/de25/n64_ioctl.sh spi`: a3139ec's blocks behind a3139ec's `hps_io`, against this tree's behind the
+    new one, both with a3139ec's `rtl/sdram.sv`; PIF (both slots), carts of 8, 12 and 64 MB, 4 KB, a rejected one
+    and one with no size, the 64DD disk, IPL, index 5 with and without a size, a 32 KB GB ROM. Without the fix the
+    trace differs at the first `ROMCOPY size=0800002`; with it all 9239 events are equal. The raw end values the
+    bench prints show the +2 for every data-less download.
+  - The SPI pace in the bench is 40-60 `clk_1x` cycles a word. At 8-14 the a3139ec text itself lost GB words: the
+    first half-word overwrites `ramdownload_wraddr` while a write waits behind a refresh. That is the hazard T10's
+    `ioctl_wait` hold closes on the DE25.
+- `tb/de25/n64_elab10.sh`: the DE10 `sys_top.v` with `N64.sv` elaborates in Icarus (stubs for the Cyclone V
+  atoms, the PLLs, `n64top`). Its warnings are the ones a3139ec's `N64.sv` gives in the same `sys/` (with the LFB
+  inputs added so it elaborates at all) less the two `HPS_BUS` width warnings (49 against 46). Bench copies drop
+  `N64.sv`'s `'{sd_lba}` / `'{sd_buff_din}` patterns and turn the SNAC block's procedural writes to nets into
+  regs, both a3139ec constructs Icarus refuses and Quartus takes.
+- **Base branch.** T08 committed guarded `N64.sv` edits before T02, so `de25-n64-de10base` is not a commit of
+  `de25-n64`: it is 3cfe4fa, a commit on T01 (5a33fec) whose only change is `N64.sv` with T02's edits and nothing
+  else. `n64_de10_same.sh` then checks T08's guards and T09's `rtl/sdram.sv` as well; it passes (6 checks).
+- **Owed: the DE10 Quartus 17 compile** (T02's acceptance "compiles and meets timing with the same settings as
+  a3139ec"). Not approved in this run; nothing was built.
