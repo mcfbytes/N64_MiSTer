@@ -86,3 +86,29 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
 - `tb/de25/n64_elab.sh` (T01b's) now makes `$O/de25_stubs_n64.sv`: the framework's one-output `de25_pll_core` stub
   replaced by N64's four outputs, plus stubs for `de25_pll_vid`, `de25_pll_vid_alt` and `de25_clkmux`.
 - Not run: ipgen (T13) and any timing report; the SDC is unexercised.
+
+## 2026-12-08 T09
+
+- `rtl/sdram.sv` under `MISTER_DE25`, as section 2.8 says and nothing more: `SDRAM_DQ` is a wire driven from
+  `dq_out`/`dq_oe` (both write beats, same cycles as the DE10's register); `reg [3:0] state` at module scope; `init`
+  through two flops `sdram_init_sr` on `clk` (`clk_1x`); `de25_sdram_clk sdramclk` drives a new `SDRAM_CLK` output
+  from a new input `clk_sdram`, as PSX puts it inside its controller.
+- Placement of the init synchroniser: inside `sdram`, because T09 owns `rtl/sdram.sv` and not `N64.sv`. Its
+  register is `emu|sdram|sdram_init_sr[0]`. **`N64_DE25.sdc:17` (T08) names `*|emu|sdram_init_sr[0]`, which does
+  not match it, and `-nowarn` hides that**: the line must become `{*|emu|sdram|sdram_init_sr[0]}`.
+- `N64.sv`'s `sdram` instance uses `.*`, so the new ports connect by name: `clk_sdram` (T08's wire from
+  `pll.outclk_3`) and `SDRAM_CLK` (the emu port). `N64.sv:194`'s `'Z` assignment to `SDRAM_CLK` and `SDRAM_DQ`
+  must be under `ifndef MISTER_DE25` (T10, section 5.4), or `SDRAM_CLK` has two drivers on the DE25.
+- `tb/de25/n64_sdram.sh` (Icarus 12, `DE25_TB_IMAGE=de25-tb-iv:local`; the host has no iverilog): the DE10 text and
+  the DE25 text, each on its own chip model (`n64_sdram_model.sv`, from PSX's), 200,000 requests over the three
+  channels (ch1 32-bit reads and writes with random byte enables, ch2 reads and writes, ch3 8-bit-lane reads and
+  writes), both chips, every bank, refreshes, and one `init` pulse in the middle. Result: every pin (command,
+  address, bank, DQM, CKE, DQ) and every output equal on every clock; 36,413 reads checked against a scoreboard, 0
+  errors; 200,001 first column commands after ACTIVE, all exactly 2 clocks (tRCD), none sooner. The DE10 side's
+  `init` is delayed 2 clocks in the bench, the synchroniser's delay. Planted faults caught: tRCD 1 (ACTIVE straight
+  to RW1) and a missing second write beat.
+- `n64_de10_same.sh` is still vacuous (no `de25-n64-de10base`). The same check was run by hand with base a3139ec on
+  `rtl/sdram.sv` alone: token stream equal under both macro sets, different with `MISTER_DE25`; a planted
+  unguarded edit fails it.
+- `lint-a5.sh` was not run: no DE25 qsf yet (T12). The preprocessed DE25 text has no initial value inside an
+  `always` block.

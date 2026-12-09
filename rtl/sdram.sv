@@ -22,8 +22,15 @@ module sdram
 (
 	input             init,        // reset to initialize RAM
 	input             clk,         // clock ~100MHz
+`ifdef MISTER_DE25
+	input             clk_sdram,   // clk at the phase SDRAM_CLK needs, from the core's pll
+	output            SDRAM_CLK,
+
+	inout      [15:0] SDRAM_DQ,    // 16 bit bidirectional data bus
+`else
 
 	inout  reg [15:0] SDRAM_DQ,    // 16 bit bidirectional data bus
+`endif
 	output reg [12:0] SDRAM_A,     // 13 bit multiplexed address bus
 	output            SDRAM_DQML,  // two byte masks
 	output            SDRAM_DQMH,  // 
@@ -93,6 +100,18 @@ reg [13:0] refresh_count = startup_refresh_max - sdram_startup_cycles;
 reg  [2:0] command;
 reg        chip;
 
+`ifdef MISTER_DE25
+// SDRAM_DQ is a wire here: data and enable are registers, driven as the DE10's SDRAM_DQ register is.
+reg [15:0] dq_out;
+reg        dq_oe = 0;
+assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
+
+// init (the pll's unlock) is asynchronous to clk: two flops.
+reg  [1:0] sdram_init_sr = 2'b11;
+always @(posedge clk) sdram_init_sr <= {sdram_init_sr[0], init};
+wire       init_s = sdram_init_sr[1];
+`endif
+
 localparam STATE_STARTUP = 0;
 localparam STATE_WAIT    = 1;
 localparam STATE_RW1     = 2;
@@ -105,6 +124,9 @@ localparam STATE_IDLE_4  = 8;
 localparam STATE_IDLE_5  = 9;
 localparam STATE_RFSH    = 10;
 
+`ifdef MISTER_DE25
+reg  [3:0] state = STATE_STARTUP;
+`endif
 
 always @(posedge clk) begin
 	reg [CAS_LATENCY+BURST_LENGTH:0] data_ready_delay1, data_ready_delay2, data_ready_delay3;
@@ -114,7 +136,9 @@ always @(posedge clk) begin
 	reg [31:0] saved_data;
    reg  [3:0] saved_be;
 	reg [15:0] dq_reg;
+`ifndef MISTER_DE25
 	reg  [3:0] state = STATE_STARTUP;
+`endif
 
 	reg       ch1_rq, ch2_rq, ch3_rq;
 	reg [1:0] ch;
@@ -149,7 +173,12 @@ always @(posedge clk) begin
 	if(data_ready_delay3[0]) ch3_dout[15:08] <= dq_reg[7:0];
 	if(data_ready_delay3[0]) ch3_ready <= 1;
 
+`ifdef MISTER_DE25
+	dq_out <= (state == STATE_RW1) ? saved_data[15:0] : saved_data[31:16];
+	dq_oe  <= (state == STATE_RW1 && saved_wr) || state == STATE_RW2;
+`else
 	SDRAM_DQ <= 16'bZ;
+`endif
 
 	command <= CMD_NOP;
 	case (state)
@@ -263,7 +292,9 @@ always @(posedge clk) begin
 			SDRAM_A <= cas_addr;
 			if(saved_wr) begin
 				command  <= CMD_WRITE;
+`ifndef MISTER_DE25
 				SDRAM_DQ <= saved_data[15:0];
+`endif
 				state <= STATE_RW2;
 			end
 			else begin
@@ -280,7 +311,9 @@ always @(posedge clk) begin
 			SDRAM_A[10]    <= 1;
 			SDRAM_A[0]     <= 1;
 			command        <= CMD_WRITE;
+`ifndef MISTER_DE25
 			SDRAM_DQ       <= saved_data[31:16];
+`endif
          SDRAM_A[12:11] <= ~saved_be[3:2];
          if(ch == 0)      ch1_ready <= 1;
 			else if(ch == 1) ch2_ready <= 1;
@@ -289,11 +322,19 @@ always @(posedge clk) begin
 		end
 	endcase
 
+`ifdef MISTER_DE25
+	if (init_s) begin
+`else
 	if (init) begin
+`endif
 		state <= STATE_STARTUP;
 		refresh_count <= startup_refresh_max - sdram_startup_cycles;
 	end
 end
+
+`ifdef MISTER_DE25
+de25_sdram_clk sdramclk(.clk(clk_sdram), .SDRAM_CLK(SDRAM_CLK));
+`endif
 
 //altddio_out
 //#(
