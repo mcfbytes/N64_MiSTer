@@ -1,8 +1,94 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Template core's files for the DE25-Nano build: files.qip's, with its Cyclone V PLL replaced by de25/rtl/pll.sv
-# (a module of the same name and ports, so Template.sv is used unchanged).
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../Template.sv ]
-set_global_assignment -name VERILOG_FILE       [file join $::quartus(qip_path) ../rtl/lfsr.v ]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/cos.sv ]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/mycore.v ]
+# The N64 core's files for the DE25-Nano build: files.qip's with its sub-qips flattened (this list is what
+# de25/tools/lint-a5.sh reads), and these replaced (de25/SPEC.md section 5.4):
+#   - rtl/pll.qip, rtl/pll2.qip and N64.sv's pll_cfg_small (Cyclone V PLLs and reconfiguration) by de25/rtl/pll.sv and
+#     pll2.sv; rtl/pll_cfg_small.v and rtl/N64_SNAC.v are not listed (their instances are under ifndef MISTER_DE25);
+#   - rtl/dpram.vhd and rtl/RamMLAB.vhd (altsyncram, altdpram) by de25/rtl/n64_ram_a5.vhd and .sv, the same entities;
+#   - rtl/Shiftreg.vhd by Shiftreg_a5.vhd, rtl/cpu_mul.vhd by cpu_mul_a5.vhd, rtl/RSP_divtable.vhd by
+#     RSP_divtable_a5.vhd (tasks T04, T07a, T06 write these; until they land, lint-a5.sh needs --allow-missing);
+#   - rtl/SyncRam*.vhd and rtl/SyncFifo.vhd (no instance in the core; SyncRamDualByteEnable has an altsyncram) are
+#     not listed.
+# Libraries: the core's VHDL names mem.X and work.X. The Standard edition put a qip's VHDL in the library its basename
+# names; Quartus Prime Pro does not, so every VHDL file names its library here: the FIFO entities in mem, the RAM
+# entities in both (dpram, dpram_dif, RamMLAB are instantiated from either; Shiftreg only as mem.Shiftreg), the rest
+# in work. tb/de25/n64_filelists.sh and n64_ram_sites.py read the same names.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/n64_ram_a5.sv ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/pll.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) rtl/pll2.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/sdram.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../rtl/savestate_ui.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../N64.sv ]
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/n64_ram_a5.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/Shiftreg_a5.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifoFallThrough.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SyncFifoFallThroughMLAB.vhd ] -library mem
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/n64_ram_a5.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/functions.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/export.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_instrcache.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_datacache.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/divider.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_TLB_instr.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_TLB_data.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_cop0.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/cpu_mul_a5.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_FPU_sqrt.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu_FPU.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/cpu.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/memorymux.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/Gamepad.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/keyboard_scanner.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/PIF_cic6105.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/pifrom.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/PIF.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RSP_package.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) rtl/RSP_divtable_a5.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RSP_divsqrt.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RSP_vector.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RSP_core.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RSP.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/PI_DD.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/PI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_package.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_overlay.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_videoout_sync.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_videoout_async.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_linefetch.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_lineProcess.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_filter_pen.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_filter.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_sqrt.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_outProcess.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI_videoout.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/VI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/AI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/MI.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDRAMRegs.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_package.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_command.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_raster_perspcorr.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_raster.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_TexCoordClamp.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_TexTile.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_TexSingle.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_TexFetch.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_FBread.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_DitherFetch.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_CombineColor.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_CombineAlpha.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_BlendColor.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_Zbuffer.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_DitherCalc.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_RGBACorrection.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_PerspCorr.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_LOD.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_pipeline.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/DDR3Mux.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SDRamMux.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/statemanager.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/savestates.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/savemem.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/n64top.vhd ] -library work
