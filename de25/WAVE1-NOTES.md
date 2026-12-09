@@ -476,3 +476,37 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   `/mnt/source/de25-bench/T15/` (also `n64-sdram-sweep-20261208`).
 - Not done: the board run (3 minutes a phase, `T15/run.sh`) and so the chosen phase; `de25/core_mhz` here keeps
   11500 ps. No DE10 build (T15 names none).
+
+## 2026-12-08 G0b (ddrlat bench core)
+
+- MemTest_MiSTer branch `de25-memtest-ddrlat` (local, not pushed): 09b65e0 imports FW 8b290c9's `sys/`, `de25/`,
+  `docs/`, `tb/` by `git archive` (MemTest's own `de25/files_de25.qip` and `de25/rtl/pll.sv` kept); 1f28824 is
+  ddrlat: `rtl/ddrlat.sv`, `rtl/ddrlat_vid.sv`, `rtl/ddrlat_pll.v` (DE10), `memtest.sv` hooks, both qsf files,
+  `de25/core_mhz` `62.500000 125.000000`, `tb/ddrlat_tb.sv`, `tb/ddrlat.sh`, `DDRLAT.md` (the result layout).
+  Worktrees `/mnt/source/MemTest_MiSTer-ddrlat` and `-ddrlat-de10`. Builds and the board procedure:
+  `BENCH:G0b/README.md`.
+- Simulation (`tb/ddrlat.sh`, Icarus 12 + Verilator 5 in `r513-vl:local`): every record word equals its closed
+  form for L 4, 5, 13, 32, 64 and W 1, 2, 3, 9, 32 on both ports (30 runs), L 130 for the last histogram bin,
+  a model corrupting every 97th returned word gives exactly that error count on either port, and with port A
+  held the posted FIFO shortens P5's longest round and queue. 17,399 checks, 0 failed. Sizes scaled down in the
+  bench (1024-word regions, 32 samples a length, 16 rounds).
+- Builds: DE25 (Quartus Pro 26.3) timing met, `lint-a5.sh` PASS (P, T), HPS IO hash `DF9589F2…` at 0x6A374, 13,230
+  ALMs. DE10 (Quartus 17.0.2 in `theypsilon/quartus-lite-c5:17.0.2`) timing met. The DE10 build ran twice: the
+  first missed timing by 13 ns because the PLL lacked the `pll_inst` level `sys/sys_top.sdc`'s clock groups
+  match; fixed in the commit, no RTL change. Not run on a board.
+- Deviations from section 2.4:
+  1. P1 lengths 2 and 4 are aligned to their size (N64's cache fills are); 16 and up are random word addresses
+     kept inside the 8 MB region.
+  2. P5's stream and the program take turns when the stream's queue is not empty. Strict stream priority
+     livelocked in the bench whenever a port-A write costs more than the stream's 13.6-cycle interval (W 32).
+  3. P5 also runs on the DE10 (stream and FIFO on its one port): the DE10's "Clean HDMI" reference. P1-P4 as
+     specified.
+  4. The published framebuffer is always 640x480 at 9.2 M writes/s; during P5 the scaler's input is that frame,
+     whatever the input-size option. RESULTS.md must record it so.
+  5. P2's "cycles spent with BUSY high" is the cycles a presented write waited on BUSY.
+  6. With `FB_EN` set, P5 waits 2^24 cycles (134 ms) before way 0 for the scaler to switch to the frame.
+  7. The DE25 SDRAM tester no longer builds on this branch (`de25/core_casc` removed, `pll` has the ddrlat
+     ports); it stays under `` `ifndef MEMTEST_DDRLAT ``. The DE10 one still does.
+- Open: no auto-run, so a board run needs the OSD, a pad or a keyboard to press Run and turn pages (OSD "Page
+  cycle" turns them every 4 s for unattended screenshots). The fraction over L_floor and p50/p99 are computed
+  from the histogram pages after the run. `de25/bench/g0-decision.md` waits for the board runs.
