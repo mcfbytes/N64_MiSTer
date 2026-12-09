@@ -688,10 +688,16 @@ assign DDRAM_CLK = clk_2x;
 
 n64top 
 #(
+`ifdef MISTER_DE25
+   .DE25_ERRBITS(1'b1),
+`endif
    .use2Xclock(1'b1)
 )
 n64top
 (
+`ifdef MISTER_DE25
+   .pll_unlocked(pll_unlocked),
+`endif
    .clk1x(clk_1x),          
    .clk93(clk_93),          
    //.clk93(clk_1x),          

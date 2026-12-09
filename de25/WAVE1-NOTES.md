@@ -308,3 +308,39 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   at elaboration (the values fit: 10-bit unsigned). Quartus accepts it. The bench analyses a copy of
   `VI_overlay.vhd` with the two port subtypes widened to `integer`; the source is untouched. Fixing it in the source
   (an intermediate signal of the port's subtype) is DE10-neutral but touches shared VHDL: owner's call.
+
+## 2026-12-08 T25 (DE25 error bits 29-31)
+
+- Generic `DE25_ERRBITS` (default `'0'`) on `n64top` and `DDR3Mux`; set to `'1'` only in `N64.sv`'s `MISTER_DE25`
+  instance, which also connects T08's `pll_unlocked` to `n64top`'s new input `pll_unlocked` (default `'0'`). New
+  `DDR3Mux` outputs `error_VIFB` (bit 29) and `error_RDPFIFO` (bit 30, colour or Z), clk_2x registered one-clock
+  pulses into the existing set-and-hold latches, as `error_fifo` already feeds bit 17. At `'0'`, bits 29-31 are
+  a3139ec's `"000"` and the three `Full` outputs drive nothing.
+- **Deviation: the overflow test is exact, not `Full and Wr`.** `SyncFifoFallThrough`'s registered `Full` stays
+  high one clock after a read from full (`Full <= ... or full_wire`), so `Full and Wr` also flags a write the FIFO
+  accepts. `DDR3Mux` rebuilds the FIFO's internal "full now" from `Full`, the previous clock's value and the
+  previous `Rd` (signals `*_fq`, `*_rq`, `*_fx` in generate `gErrbits`); the FIFO file is unchanged. In the random
+  bench `Full and Wr` would have flagged 7-3689 accepted writes per FIFO and seed; the exact form flags none.
+- `tb/de25/n64_errbits.sh` (GHDL, about 40 s):
+  1. `n64_errbits_lockstep.vhd` stands in for `DDR3Mux`: the a3139ec text (from git), the tree's text at the
+     generic's default and at `'1'`, same inputs, every output compared on both clk_2x edges. G1's
+     `n64_floor_tb.vhd` runs through it unchanged (4032 runs; its tables still equal `g1-floor.md`), and so does
+     `n64_errbits_tb.vhd`: random traffic on all 9 clients (reads to 336 words, writes), the RSP, PI, RDP, Z and VI
+     FIFOs, random `slow_in`, a DDR model with random latency and BUSY stretches up to 4000 clocks. About 800000
+     compares per seed, 0 mismatches.
+  2. `n64_errbits_tb.vhd` rebuilds each FIFO's occupancy from the writes it drives and the pops seen on the DDR port,
+     and checks bits 29/30 on every clock against it; written + lost = pushed per FIFO, by unique data tags.
+     Seeds 1-3: 41439-51403 bit-29 and 55279-57221 bit-30 pulses, each equal to the lost writes.
+  3. `n64_errbits_top_tb.vhd`: `n64top.vhd`'s error-code block, cut out as text by the script, at both generic
+     values: bits 29/30 set on a pulse and held, cleared by reset; bit 31 set while `pll_unlocked` is high, also
+     through a reset; bits 29-31 0 at the default; bits 0-28 equal under random events.
+  Planted faults that fail it: `Full and Wr` (random), a bit driven at the default (random), a VI write byte enable
+  changed (random), a read-grant pulse shortened at the default (G1 and random), bits 29/30 swapped in `n64top`.
+- `n64_vhdl_rules.sh` passes (5 additions checked; it fails when `pll_unlocked` loses its default).
+  `n64_de10_same.sh` passes. T07b's `n64_ghdl_top.sh` passes; its `n64top` also elaborates and runs 200 ns with
+  `-gDE25_ERRBITS='1'`. `n64_elab10.sh` passes.
+- `tb/de25/n64_elab.sh` (T01b's file) changed: its `n64top` stub took fixed parameters and now reads the entity's
+  generics, or `.DE25_ERRBITS` would not elaborate. The script still fails at HEAD on `N64.sv`'s `'{sd_lba}`
+  patterns (T10's note); from a scratch copy without those two lines, p1, p1-ddr1 and p2 pass with T25.
+- `README.md`: bits 29-31 in the error list, marked DE25 only.
+- Not run: the DE10 Quartus compile with these edits (T20), board (B1, B9, B10).

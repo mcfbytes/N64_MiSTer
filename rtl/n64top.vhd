@@ -11,7 +11,8 @@ entity n64top is
    generic
    (
       use2Xclock              : std_logic;
-      is_simu                 : std_logic := '0'
+      is_simu                 : std_logic := '0';
+      DE25_ERRBITS            : std_logic := '0'
    ); 
    port  
    (  
@@ -24,6 +25,7 @@ entity n64top is
       pause                   : in  std_logic;
       errorCodesOn            : in  std_logic;
       fpscountOn              : in  std_logic;
+      pll_unlocked            : in  std_logic := '0';
       
       ISPAL                   : in  std_logic;
       FIXEDBLANKS             : in  std_logic;
@@ -251,6 +253,8 @@ architecture arch of n64top is
    signal errorCPU_fifo          : std_logic;
    signal errorCPU_TLB           : std_logic;
    signal errorDDR3_outPI        : std_logic;
+   signal errorDDR3_VIFB         : std_logic;
+   signal errorDDR3_RDPFIFO      : std_logic;
   
    -- irq
    signal irqRequest             : std_logic;
@@ -609,7 +613,15 @@ begin
    process (reset_intern_1x, errorCPU_TLB         ) begin if (errorCPU_TLB          = '1') then errorCode(27) <= '1'; elsif (reset_intern_1x = '1') then errorCode(27) <= '0'; end if; end process;
    process (reset_intern_1x, errorDDR3_outPI      ) begin if (errorDDR3_outPI       = '1') then errorCode(28) <= '1'; elsif (reset_intern_1x = '1') then errorCode(28) <= '0'; end if; end process;
    
-   errorCode(31 downto 29) <= "000";
+   gErr10: if DE25_ERRBITS = '0' generate
+      errorCode(31 downto 29) <= "000";
+   end generate;
+
+   gErr25: if DE25_ERRBITS = '1' generate
+      process (reset_intern_1x, errorDDR3_VIFB       ) begin if (errorDDR3_VIFB        = '1') then errorCode(29) <= '1'; elsif (reset_intern_1x = '1') then errorCode(29) <= '0'; end if; end process;
+      process (reset_intern_1x, errorDDR3_RDPFIFO    ) begin if (errorDDR3_RDPFIFO     = '1') then errorCode(30) <= '1'; elsif (reset_intern_1x = '1') then errorCode(30) <= '0'; end if; end process;
+      process (reset_intern_1x, pll_unlocked         ) begin if (pll_unlocked          = '1') then errorCode(31) <= '1'; elsif (reset_intern_1x = '1') then errorCode(31) <= '0'; end if; end process;
+   end generate;
    
    process (clk1x)
    begin
@@ -1376,7 +1388,8 @@ begin
    iDDR3Mux : entity work.DDR3Mux
    generic map
    (
-      use2Xclock       => use2Xclock
+      use2Xclock       => use2Xclock,
+      DE25_ERRBITS     => DE25_ERRBITS
    )
    port map
    (
@@ -1394,6 +1407,8 @@ begin
       error_outRDP     => errorDDR3_outRDP,
       error_outRDPZ    => errorDDR3_outRDPZ,
       error_outPI      => errorDDR3_outPI,
+      error_VIFB       => errorDDR3_VIFB,
+      error_RDPFIFO    => errorDDR3_RDPFIFO,
                                           
       ddr3_BUSY        => ddr3_BUSY,       
       ddr3_DOUT        => ddr3_DOUT,       

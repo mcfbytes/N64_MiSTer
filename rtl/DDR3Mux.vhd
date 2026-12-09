@@ -50,7 +50,8 @@ use work.pDDR3.all;
 entity DDR3Mux is
    generic
    (
-      use2Xclock       : in  std_logic
+      use2Xclock       : in  std_logic;
+      DE25_ERRBITS     : in  std_logic := '0'
    );
    port 
    (
@@ -68,6 +69,8 @@ entity DDR3Mux is
       error_outRDP     : out std_logic;
       error_outRDPZ    : out std_logic;
       error_outPI      : out std_logic;
+      error_VIFB       : out std_logic := '0';
+      error_RDPFIFO    : out std_logic := '0';
 
       ddr3_BUSY        : in  std_logic;                    
       ddr3_DOUT        : in  std_logic_vector(63 downto 0);
@@ -163,6 +166,11 @@ architecture arch of DDR3Mux is
    signal VIFBfifo_Dout    : std_logic_vector(87 downto 0);
    signal VIFBfifo_Rd      : std_logic := '0';    
    signal VIFBfifo_empty   : std_logic := '0';    
+
+   -- DE25 overflow bits: Full outputs, and full-now tracking per FIFO
+   signal rdpfifo_Full     : std_logic;
+   signal rdpfifoZ_Full    : std_logic;
+   signal VIFBfifo_Full    : std_logic;
 
    -- slow
    signal slow       : unsigned(3 downto 0) := (others => '0');
@@ -486,7 +494,7 @@ begin
       reset    => '0',  
       Din      => rdpfifo_Din,     
       Wr       => (rdpfifo_Wr and clk2xIndex),
-      Full     => open,    
+      Full     => rdpfifo_Full,    
       NearFull => rdpfifo_nearfull,
       Dout     => rdpfifo_Dout,    
       Rd       => rdpfifo_Rd,      
@@ -506,7 +514,7 @@ begin
       reset    => '0',  
       Din      => rdpfifoZ_Din,     
       Wr       => (rdpfifoZ_Wr and clk2xIndex),
-      Full     => open,    
+      Full     => rdpfifoZ_Full,    
       NearFull => rdpfifoZ_nearfull,
       Dout     => rdpfifoZ_Dout,    
       Rd       => rdpfifoZ_Rd,      
@@ -546,12 +554,37 @@ begin
       reset    => '0',  
       Din      => VIFBfifo_Din,     
       Wr       => (VIFBfifo_Wr and clk2xIndex),
-      Full     => open,    
+      Full     => VIFBfifo_Full,    
       NearFull => open,
       Dout     => VIFBfifo_Dout,    
       Rd       => VIFBfifo_Rd,      
       Empty    => VIFBfifo_empty   
    );
+
+   gErrbits: if DE25_ERRBITS = '1' generate
+      -- Full stays high one clock after a read from full; *_fq/*_rq remove that clock, so only a lost write counts.
+      signal rdp_fq, rdp_rq, rdpZ_fq, rdpZ_rq, vifb_fq, vifb_rq : std_logic := '0';
+      signal rdp_fx, rdpZ_fx, vifb_fx : std_logic;
+   begin
+      rdp_fx  <= rdpfifo_Full  and not (rdp_fq  and rdp_rq);
+      rdpZ_fx <= rdpfifoZ_Full and not (rdpZ_fq and rdpZ_rq);
+      vifb_fx <= VIFBfifo_Full and not (vifb_fq and vifb_rq);
+      process (clk2x)
+      begin
+         if rising_edge(clk2x) then
+            rdp_fq  <= rdp_fx;  rdp_rq  <= rdpfifo_Rd;
+            rdpZ_fq <= rdpZ_fx; rdpZ_rq <= rdpfifoZ_Rd;
+            vifb_fq <= vifb_fx; vifb_rq <= VIFBfifo_Rd;
+            error_VIFB    <= VIFBfifo_Wr and clk2xIndex and vifb_fx;
+            error_RDPFIFO <= (rdpfifo_Wr and clk2xIndex and rdp_fx) or (rdpfifoZ_Wr and clk2xIndex and rdpZ_fx);
+         end if;
+      end process;
+   end generate;
+
+   gNoErrbits: if DE25_ERRBITS = '0' generate
+      error_VIFB    <= '0';
+      error_RDPFIFO <= '0';
+   end generate;
 
 end architecture;
 
