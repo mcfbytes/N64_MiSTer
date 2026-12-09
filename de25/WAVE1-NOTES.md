@@ -160,3 +160,17 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   else. `n64_de10_same.sh` then checks T08's guards and T09's `rtl/sdram.sv` as well; it passes (6 checks).
 - **Owed: the DE10 Quartus 17 compile** (T02's acceptance "compiles and meets timing with the same settings as
   a3139ec"). Not approved in this run; nothing was built.
+
+## 2026-12-08 T04
+
+- Done as section 5.4 says, with T03's correction: `RSP.vhd:700` (IMEM) needs port A's read too, so its form is
+  `n64_a5_tdp_be` (two copies written by A, one read by each port), not a simple dual-port RAM. Forms, shape tables,
+  bench and what is not kept: `de25/bench/t04-ram.md`.
+- The dispatch is by explicit shape tables (`TDP`, `SDP`, `DCACHE`, `TDP_MW`, `TDP_BE`), not by a default branch: a
+  shape in no table stops elaboration. `tb/de25/n64_ram.sh` checks every census site's class against them, which
+  is the check T03's description gives `n64_ram_sites.py` (that script does not read the VHDL; the cross-check sits
+  in T04's script so T03's file is not touched).
+- `dpram_1clk` (no instance) is carried as `n64_a5_tdp` so the replaced file's entities are all present.
+- `PI.vhd:954` writes 16 bits and reads 32: `n64_a5_sdp` gained a narrow-write branch (PSX's had wide writes only).
+- Intel's models came from the Quartus 17.0.2 image's `eda/sim_lib` (the DE10's toolchain), into a scratch directory.
+- Owed: Quartus Prime Pro inference of the three forms PSX's build did not prove (t04-ram.md "Owed"), at T13.
