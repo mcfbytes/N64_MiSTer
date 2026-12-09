@@ -344,3 +344,33 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   patterns (T10's note); from a scratch copy without those two lines, p1, p1-ddr1 and p2 pass with T25.
 - `README.md`: bits 29-31 in the error list, marked DE25 only.
 - Not run: the DE10 Quartus compile with these edits (T20), board (B1, B9, B10).
+
+## 2026-12-08 T18 (FIO and OSD over OCRAM, simulation)
+
+- Files: `tb/de25/n64_fio.sh`, `tb/de25/n64_fio_tb.sv`. No RTL changed. Run with `DE25_TB_IMAGE=de25-tb-iv:local`
+  (the host has no iverilog); about 7 minutes, most of it the `hello` arm. All at clk_1x 62.5 MHz (`de25/core_mhz`).
+- Arm `fio`: `tb/fio_tb.sv` (run.sh arm D) at GAP 5, WIDE 1, seeds 1-3, plain and with the crossing models: all pass
+  (51 and 49 checks). F2's "wait raised GAP - 3 cycles after `ioctl_wr`" case is the rule N64's GB block must meet:
+  its wait rises 1 cycle after `ioctl_wr`, 2 at GAP 5 is allowed. As in run.sh, built without `MISTER_OCRAM_FIO`
+  (the bench pairs the player with the LW lane, `link_on_two_players`).
+- Arm `hello`: `tb/ocram_tb.sv` compiled with section 4.2's link-side phase-1 macros (`MISTER_DE25 MISTER_LW
+  MISTER_LW_PAD MISTER_OCRAM MISTER_OCRAM_OSD MISTER_OCRAM_FIO MISTER_OCRAM_FIO_GAP=5`), seeds 1-3, plain and
+  crossing models: 423 checks pass each, its OSD cases (osd over the ring equal to osd over SPI, byte for byte) and its
+  download cases included. The script also checks the hello's words against literals: C_CAPS `0x0000000E` (rings 1,
+  2, 3; no removal bit), C_RING[1] `0x29680400`, C_K[8] `0x00100100` (16 rows, 256 bytes), C_K[9] `0x00020005`
+  (select mask 0x0002, gap 5). The host Main gates its ring-1 frames on these.
+- Arm `n64`: N64.sv's download blocks (DE25 text, extracted as `n64_ioctl.sh` does) behind `hps_io` with the phase-1
+  macros and `CONF_STR_BRAM(1)`, DE25 `rtl/sdram.sv`, SDRAM channel 1 busy. Fed by `hps_ocram_fplay` (GAP 5) through
+  `lw_link` as `sys_top_de25.sv` wires it (`l_wait` = `io_wait`), and, in a second run, by SPI-paced link words.
+  Downloads: PIF ROM index 0 and `0x40`, eleven sized start/end frames (cart, disk, IPL, index 5, with and without a
+  size, the 0xF00 cart), GB ROM 32 KiB. Result: both carriers lose no word (GB 0 of 16384, PIF 0 of 1024 against
+  the source), no player strobe while `ioctl_wait` is up, and the event trace (9239 lines, the same count as T10's
+  a3139ec trace), the end `ioctl_addr` values, the GB SDRAM image and the PIF RAM image are equal between SPI and
+  the mailbox. Control: the DE10 text at the player's pace loses 1206 and corrupts 296 GB words.
+- **Deviation.** In arm `n64` the player is fed by an ideal ring source (as `fio_tb` feeds it), not by the walker
+  over a modelled OCRAM: the core sits behind the player only, and the walker's side is what arm `hello` covers with
+  `ocram_tb`'s own core model. Putting N64's block into `ocram_tb` would mean editing a framework bench.
+- Icarus warnings, harmless here: `ioctl_index` is 8 bits in `N64.sv` and 16 in `hps_io` (a3139ec's text); the
+  bench's `CONF_STR` "N64;;" is shorter than `confstr_rom`'s address.
+- Not covered: the board (B3a, R17); H3's order between ring 1 and the link (a host rule, not core logic); the
+  start/end frames of the cart download over ring 1 in a real session (H3 keeps them on the link by default).
