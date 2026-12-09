@@ -221,3 +221,45 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   three arms (p1, p1-ddr1, p2) pass, with no implicit net. The fix belongs in `n64_elab.sh` (T01b/T08), as
   `n64_elab10.sh` does it; not made here because the file is not T10's. Quartus Prime Pro's view of those patterns
   is seen at T13.
+
+## 2026-12-08 T06, T07a
+
+### T06 small replacements
+- Files: `de25/rtl/Shiftreg_a5.vhd`, `cpu_mul_a5.vhd`, `RSP_divtable_a5.vhd`; `tb/de25/n64_copies.sh`,
+  `tb/de25/n64_small.sh` (+ `n64_small_tb.sv`, `n64_small_tb.sv.in`). All three VHDL files analyse in GHDL `--std=08`
+  (`Shiftreg_a5` into library `mem`, as `files_de25.qip` has it).
+- `Shiftreg_a5`: a DEPTH-stage register chain with enable, cleared at power-up, one body for both `USE_BRAM`
+  values (`USE_BRAM` is accepted and unused). The spec says "inferred"; whether Quartus Pro maps a 64x1 or a 8x36
+  chain to registers or to RAM is UNMEASURED and shows at T13. The core's two sites are 7x26 and 8x36 bits.
+- `cpu_mul_a5`: 65x65 signed multiply, operands extended by `sign and bit63`, low 128 bits registered once.
+- `RSP_divtable_a5`: the original with `"M10K"` changed to `"M20K"`; `n64_copies.sh` enforces exactly that
+  (`n64_vhdl_rules.sh` rule (c) runs it).
+- **Deviation, the reference model.** The spec asks for a bench against Intel's model of `altera_mult_add`.
+  `altera_mf.v` has no `altera_mult_add` module (the IP is a wrapper generated at ipgen time and its simulation
+  model is not in the Quartus install either) and `altera_mf.vhd` has no `altmult_add` entity. The bench uses
+  `altmult_add` from `altera_mf.v`, the legacy model of the same component, with the original's parameters
+  (64x64, signs on ports `signa`/`signb`, inputs and sign unregistered, `output_register CLOCK0`). Its family
+  must be one that accepts it: "Cyclone V" does, with `port_addnsub1/3 PORT_UNUSED` set. That `altera_mult_add`
+  with `latency => 1` registers the output once is read from the original's parameters; it is not proved against
+  `altera_mult_add` itself. The bench also checks that neither output changes before the clock edge.
+- **Method.** `n64_small.sh` translates the DE25 VHDL to Verilog with `ghdl --synth --out=verilog`, then runs
+  iverilog (host or `DE25_TB_IMAGE`) beside Intel's models. Shiftreg: 8 configurations (both `USE_BRAM`, DEPTH 1..64,
+  BITS 1..36, the two core sites), 20000 cycles each with random enable, compared at every clock. Multiplier: 512
+  corner pairs per sign value plus `N64_MUL_PAIRS` (default 10^6) random pairs with mixed magnitudes, `sign`
+  random per pair. Both benches were checked to fail on a planted fault (sign semantics changed; enable forced on).
+- `n64_small.sh` takes about 9 minutes for 10^6 pairs: iverilog evaluates the 64x64 model slowly. `N64_MUL_PAIRS`
+  lowers it.
+- Intel's `altera_mf.v` was taken from `/mnt/source/scratch-n64-t04/intel/` (T04's copy); it is not committed.
+
+### T07a sign-loss audit
+- Full list in `de25/bench/t07-vhdl.md`. **For Opus review**: my verdicts, nothing in `rtl/` changed.
+- The grep returns 17 lines, as the spec says. 2 are not integer sites, 1 can be negative, the rest cannot.
+- **The one real site is `rtl/VI_linefetch.vhd:191`**: `to_unsigned(VI_ORIGIN + ram_offset, 28)` with `ram_offset`
+  signed and set to `-lineWidth - prefetch` at frame start (`:164`), so a `VI_ORIGIN` below that gives a negative
+  integer. Proposed fix (identical to a two's-complement wrap, not applied):
+  `unsigned(to_signed(<same sum>, rdram_address'length))`. What Quartus 17 does with the negative value is INFERRED.
+- Beyond the grep: `VI_filter.vhd:188` has a type range that allows negatives, the value cannot (argument in
+  the file); the FPU exponent sites are guarded by earlier branches.
+- **Deviation:** the spec says "fix those that can be negative". I did not edit the shared file, because the task
+  asked for verdicts flagged for review and the edit is a DE10 behaviour question (`n64_de10_same.sh` reads Verilog
+  only). One line, to be applied with the review.
