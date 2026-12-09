@@ -60,7 +60,7 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   - the addresses and indices come from the core's `CONF_STR` (`N64.sv:296-300`), which the host reads;
   - the host sends the download size with the start frame (`user_io_set_download(1, size)`), because the core reads
     its ROM size from `ioctl_addr` at the end of the download (`N64.sv:605-609`, `sys/hps_io.sv:1299-1300`);
-  - upstream Main clears the IPL and boot regions with `memset` before copying (`support/n64/n64.cpp:2459-2460`):
+  - upstream Main clears the IPL and boot regions with `memset` before copying (`support/n64/n64.cpp:2456-2457`):
     through the aperture those are stores, which the write-combining mapping must also make visible (H2);
   - the order of steps for a cart load, a 64DD load, a save, a savestate load and cheats.
 - The aperture reaches core addresses `0x1E00_0000` to `0x4000_0000` only (`docs/DE25.md:332-334`), so RDRAM at
