@@ -446,3 +446,33 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   FIFO paths `rtl/DDR3Mux.vhd:289, 348, 362, 376, 442`.
 - `n64_elab.sh` from a scratch copy (T11's note): p1, p1-ddr1, p2 and an extra arm with `N64_DE25_NO_APOST` pass.
 - Owed to T13: the buffer's M20K count and its registers (`wp`, `rp`, `qv`, `ov`) at 0 in `<rev>.powerup.txt`.
+
+## 2026-12-08 T15 (SDRAM phase sweep: tester, simulation, builds)
+
+- MemTest_MiSTer branch `de25-memtest-n64ctl` (local commit 24e3fe7 off `de25-memtest-nesctl` 310bba1, not pushed),
+  worktree `/mnt/source/MemTest_MiSTer-n64ctl`: `rtl/sdram_n64.sv` is this branch's `rtl/sdram.sv` at af62620 (T09's
+  DE25 form, blob fba06ce), module renamed; `rtl/tester_n64.sv` drives it as N64 does: ch1 32-bit burst reads with
+  the next word requested on `ch1_reqprocessed` (SDRamMux), ch1 byte-masked writes, ch2 single writes held to
+  `ch2_ready` (GB ROM download), ch3 tied off, both chips. Loop: fill (ch1 even words, ch2 odd), verify in bursts of
+  1-256, 2^19 random groups (inverted writes under random byte enables on ch1 and on ch2, read back, restored, read
+  back, a random 1-64 burst), verify. `de25/core_mhz` there is `62.500000 62.500000@<P>ps`.
+- **Deviation: MemTest's `de25/tools/build.sh` replaced by the framework's 8b290c9 copy** (the nesctl branch had the
+  one without the build-slot lock; the only difference).
+- Simulation (`/mnt/source/de25-bench/n64ctl-tester/SIM.md`, iverilog 14 against two timing-model chips, burst 2):
+  9500, 11500, 13000, 14500 ps clean over 2 loops; 8000 ps errors everywhere; model sweep clean 9500-15000 ps. Stuck
+  bits on each chip, and a chip that ignores a WRITE to a closed bank, are caught and flagged by chip and by phase.
+  The model's delays are guesses; the board decides the window.
+- **Found by the model, in the controller (DE10 behaviour too, not changed here):**
+  - every ch1 write puts A10=1 (auto precharge) on its first beat (`rtl/sdram.sv` `{~ch1_be[1:0], 1'b1, ...}`), so
+    the second WRITE one clock later goes to a bank already in write recovery; ch2's first beat has A10=0. The
+    DE10's 3.3 V parts accept it. If the 1.8 V parts drop that beat, the sweep shows first digit B (1+2+8) at
+    every phase; that would go back to T09 before any game.
+  - a REFRESH 32 ns after a ch1 write's second beat on chip 0 (IDLE_2, IDLE_1), against tWR 15 + tRP 18 ns in the
+    model: about 1 ns short, datasheet values not checked.
+- Builds (owner-approved for T15): all five done with the framework's `build.sh` (slot lock, 2 slots), Quartus Pro
+  26.3.0 Build 114. Every core PLL implemented as asked; `sta.rpt` shows outclk1 at exactly 8.000, 9.500, 11.500,
+  13.000, 14.500 ns. Timing met in all (TNS 0; the controller's clock setup 8.432 ns, hold 0.092 ns); stage 1 PASS;
+  HPS IO hash `DF9589F2...` at 0x6A374. Images, manifests, timing and fit summaries, README with the board steps:
+  `/mnt/source/de25-bench/T15/` (also `n64-sdram-sweep-20261208`).
+- Not done: the board run (3 minutes a phase, `T15/run.sh`) and so the chosen phase; `de25/core_mhz` here keeps
+  11500 ps. No DE10 build (T15 names none).
