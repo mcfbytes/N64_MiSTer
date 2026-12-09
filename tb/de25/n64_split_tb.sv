@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// T11 (de25/SPEC.md 2.3, 2.6): the real DDR3Mux (GHDL netlist of rtl/DDR3Mux.vhd) behind de25_ddram_split, against
+// T11, T11b (de25/SPEC.md 2.3, 2.6): the real DDR3Mux (GHDL netlist of rtl/DDR3Mux.vhd) behind de25_ddram_split, against
 // two memory models that keep ddr_axi4's reset-request contract (sys/de25/ddr_axi4.sv header, "A client's reset
 // request"): while it is high a command is taken and answered as one outside the window (a write dropped, a read
 // answered with zeros), and words already owed are still delivered.
@@ -11,7 +11,12 @@
 //      reads of the fastload area) runs and completes; then B serves, RESET falls, mixed traffic
 //   3  a RESET pulse with the reset request in the middle of a VI read burst
 //   4  the same pulse while a write to A is held (A stalled), then during a 0x150-word VI read (255 + 81, READAGAIN)
-// Macros: SPLIT_RST_RESET ties the split's rst to RESET through 2 flops (PSX's form); the bench must then fail.
+//   5  (T11b) A stalled for 30 us with A reads off: B's command count against the 30 us before
+//   6  (T11b) A stalled until the posted-write buffer is full and 2000 clk2x more: nothing lost
+// Every case checks on A: each write the split puts there is one word, and a read reaches A's model only after every
+// earlier A write has. Macros: SPLIT_RST_RESET ties the split's rst to RESET through 2 flops (PSX's form; the bench
+// must then fail); N64_TB_APOST puts de25/rtl/n64_ddr_apost.sv on A (T11b); N64_TB_REF_STRAIGHT makes case 1's
+// reference the split without it.
 // The verdict is the last line: PASS or FAIL (a hang is a FAIL with the client and cycle).
 `timescale 1ns/1ps
 `default_nettype none
@@ -118,7 +123,7 @@ module n64tb_mem #(parameter [28:0] LO = 29'h0, parameter [28:0] HI = 29'h1FFF_F
 endmodule
 
 // One DDR3Mux, its clients and its memory side: KIND 0 one memory, no split; KIND 1 split, ports A and B.
-module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
+module n64tb_side #(parameter KIND = 1, parameter SEED = 1, parameter TR = 0)
 (
 	input wire clk1x,
 	input wire clk2x,
@@ -216,17 +221,30 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 		.VIFBfifo_Din(VIFBfifo_Din), .VIFBfifo_Wr(VIFBfifo_Wr)
 	);
 
-	// memory side
+	// memory side: ma is port A's model (the one memory for KIND 0), mb port B's; pa_* is ma's port
+	localparam [28:0] MA_LO = KIND == 0 ? 29'h0 : A_LO, MA_HI = KIND == 0 ? 29'h1FFF_FFFF : A_HI;
 	wire        a_busy, a_dout_ready, a_rd, a_we, a_zero, b_busy, b_dout_ready, b_rd, b_we, b_zero;
 	wire  [7:0] a_burstcnt, a_be, b_burstcnt, b_be;
 	wire [28:0] a_addr, b_addr;
 	wire [63:0] a_dout, a_din, b_dout, b_din;
-	wire        quiet_mem;
+	wire        pa_busy, pa_dout_ready, pa_rd, pa_we;
+	wire  [7:0] pa_burstcnt, pa_be;
+	wire [28:0] pa_addr;
+	wire [63:0] pa_dout, pa_din;
+	n64tb_mem #(.LO(MA_LO), .HI(MA_HI), .SEED(SEED + 11)) ma(.clk(clk2x), .addr(pa_addr), .burstcnt(pa_burstcnt),
+		.busy(pa_busy), .dout(pa_dout), .dout_ready(pa_dout_ready), .dout_zero(a_zero), .rd(pa_rd), .din(pa_din),
+		.be(pa_be), .we(pa_we), .hold(a_hold), .reset_req(reset_req));
+	n64tb_mem #(.LO(29'h0600_0000), .HI(A_LO), .SEED(SEED + 13)) mb(.clk(clk2x), .addr(b_addr),
+		.burstcnt(b_burstcnt), .busy(b_busy), .dout(b_dout), .dout_ready(b_dout_ready), .dout_zero(b_zero),
+		.rd(b_rd), .din(b_din), .be(b_be), .we(b_we), .hold(b_hold), .reset_req(reset_req));
+	wire quiet_mem = ma.qh == ma.qtl && mb.qh == mb.qtl;
+	wire [11:0] fill_now;
+	wire        apfull;
 	generate if (KIND == 0) begin : one
-		n64tb_mem #(.SEED(SEED + 7)) ma(.clk(clk2x), .addr(m_addr), .burstcnt(m_burstcnt), .busy(m_busy),
-			.dout(m_dout), .dout_ready(m_dout_ready), .dout_zero(m_zero), .rd(m_rd), .din(m_din), .be(m_be),
-			.we(m_we), .hold(1'b0), .reset_req(1'b0));
-		assign quiet_mem = ma.qh == ma.qtl;
+		assign {a_addr, a_burstcnt, a_rd, a_din, a_be, a_we} = {m_addr, m_burstcnt, m_rd, m_din, m_be, m_we};
+		assign {m_busy, m_dout, m_dout_ready} = {a_busy, a_dout, a_dout_ready};
+		assign {b_addr, b_burstcnt, b_rd, b_din, b_be, b_we} = '0;
+		assign m_zero = a_dout_ready & a_zero;
 	end else begin : two
 `ifdef SPLIT_RST_RESET
 		reg [1:0] dds_rst = 2'b11;
@@ -245,15 +263,52 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 			.b_addr(b_addr), .b_burstcnt(b_burstcnt), .b_busy(b_busy), .b_dout(b_dout),
 			.b_dout_ready(b_dout_ready), .b_rd(b_rd), .b_din(b_din), .b_be(b_be), .b_we(b_we)
 		);
-		n64tb_mem #(.LO(A_LO), .HI(A_HI), .SEED(SEED + 11)) ma(.clk(clk2x), .addr(a_addr), .burstcnt(a_burstcnt),
-			.busy(a_busy), .dout(a_dout), .dout_ready(a_dout_ready), .dout_zero(a_zero), .rd(a_rd), .din(a_din),
-			.be(a_be), .we(a_we), .hold(a_hold), .reset_req(reset_req));
-		n64tb_mem #(.LO(29'h0600_0000), .HI(A_LO), .SEED(SEED + 13)) mb(.clk(clk2x), .addr(b_addr),
-			.burstcnt(b_burstcnt), .busy(b_busy), .dout(b_dout), .dout_ready(b_dout_ready), .dout_zero(b_zero),
-			.rd(b_rd), .din(b_din), .be(b_be), .we(b_we), .hold(b_hold), .reset_req(reset_req));
 		assign m_zero = (a_dout_ready & a_zero) | (b_dout_ready & b_zero);
-		assign quiet_mem = ma.qh == ma.qtl && mb.qh == mb.qtl;
 	end endgenerate
+	generate if (KIND == 2) begin : ap
+		n64_ddr_apost ddr_apost
+		(
+			.clk(clk2x),
+			.s_addr(a_addr), .s_burstcnt(a_burstcnt), .s_busy(a_busy), .s_dout(a_dout),
+			.s_dout_ready(a_dout_ready), .s_rd(a_rd), .s_din(a_din), .s_be(a_be), .s_we(a_we),
+			.m_addr(pa_addr), .m_burstcnt(pa_burstcnt), .m_busy(pa_busy), .m_dout(pa_dout),
+			.m_dout_ready(pa_dout_ready), .m_rd(pa_rd), .m_din(pa_din), .m_be(pa_be), .m_we(pa_we)
+		);
+		assign fill_now = ddr_apost.used + ddr_apost.qv + ddr_apost.ov;
+		assign apfull = ddr_apost.full;
+	end else begin : st
+		assign {pa_addr, pa_burstcnt, pa_rd, pa_din, pa_be, pa_we} = {a_addr, a_burstcnt, a_rd, a_din, a_be, a_we};
+		assign {a_busy, a_dout, a_dout_ready} = {pa_busy, pa_dout, pa_dout_ready};
+		assign fill_now = 12'd0;
+		assign apfull = 1'b0;
+	end endgenerate
+	function automatic [63:0] peek(input [28:0] a);
+		peek = KIND == 0 || (a >= A_LO && a < A_HI) ? ma.peek(a) : mb.peek(a);
+	endfunction
+
+	// A side checks (T11b): every write the split puts on A is one word; an A read reaches A's model only after
+	// every write the split put on A has reached it (taken, or dropped under the reset request)
+	integer a_wr_split = 0, a_wr_model = 0, a_rd_model = 0, a_bad_bc = 0, a_order = 0, maxfill = 0, fullcyc = 0;
+	integer a_wr_by_r [0:NR-1];
+	integer ri;
+	initial for (ri = 0; ri < NR; ri = ri + 1) a_wr_by_r[ri] = 0;
+	always @(posedge clk2x) if (KIND != 0) begin
+		if (a_we && !a_busy) begin
+			a_wr_split = a_wr_split + 1;
+			if (a_burstcnt != 8'd1) begin a_bad_bc = a_bad_bc + 1; $display("ERROR %m: write burst %0d on A", a_burstcnt); end
+			for (ri = 0; ri < NR; ri = ri + 1) if (a_addr >= rbase[ri] && a_addr < rbase[ri] + 16384) a_wr_by_r[ri] = a_wr_by_r[ri] + 1;
+		end
+		if (pa_rd && !pa_busy) begin
+			a_rd_model = a_rd_model + 1;
+			if (a_wr_model != a_wr_split) begin
+				a_order = a_order + 1;
+				$display("ERROR %m: a read on A taken with %0d earlier A writes not yet at the model", a_wr_split - a_wr_model);
+			end
+		end
+		if (pa_we && !pa_busy) a_wr_model = a_wr_model + 1;
+		if (fill_now > maxfill) maxfill = fill_now;
+		if (apfull) fullcyc = fullcyc + 1;
+	end
 
 
 	// golden: what each client expects, by region and offset
@@ -273,7 +328,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 			v = gexp(r, off);
 			for (j = 0; j < 8; j = j + 1) if (m[j]) v[j*8 +: 8] = d[j*8 +: 8];
 			gold[r * 16384 + off] = v; gval[r * 16384 + off] = 1;
-			if (trace && KIND == 1) $display("%0t gold %0d %h = %h (mask %h)", $time, r, rbase[r] + off, v, m);
+			if (trace && TR) $display("%0t gold %0d %h = %h (mask %h)", $time, r, rbase[r] + off, v, m);
 		end
 	endtask
 
@@ -300,7 +355,9 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 	endfunction
 
 	// control, from the top
-	reg go = 0, romcopy_go = 0;
+	reg go = 0, romcopy_go = 0, a_rd_off = 0, vi_fb_only = 0, only_vi = 0;
+	integer b_cmds = 0;
+	always @(posedge clk2x) if ((b_rd | b_we) && !b_busy) b_cmds = b_cmds + 1;
 	integer nops = 200, phase = 0, romcopy_n = 2048;
 	reg [NC-1:0] fin = 0; reg romcopy_done = 0;
 	integer errs = 0, nchecked = 0, nzero = 0, nreads = 0, nwrites = 0;
@@ -339,7 +396,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 
 	// +TRACE: every command at the port and every request, grant and done
 	reg [2:0] st_q = 0;
-	always @(posedge clk2x) if (trace && KIND == 1) begin
+	always @(posedge clk2x) if (trace && TR) begin
 		if (req_f) $display("%0t req %b", $time, req_f);
 		if (granted2X) $display("%0t granted2X %b", $time, granted2X);
 		if (done) $display("%0t done %b", $time, done);
@@ -388,7 +445,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 	task automatic wait_go(input integer i);
 		begin
 			@(posedge clk1x);
-			while (!go || RESET) @(posedge clk1x);
+			while (!go || RESET || (only_vi && i != 7)) @(posedge clk1x);
 		end
 	endtask
 	function automatic integer poff(input integer i, input integer n);
@@ -472,7 +529,8 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 			wait_go(2); gap(2, 4);
 			r2 = rnd(2, 3) == 0 ? 2 : (rnd(2, 2) ? 9 : 10);
 			o2 = poff(2, 1);
-			if (r2 != 10 && rnd(2, 2)) request(2, r2, o2, 1, 0, rnd64(2), 8'hFF);
+			if (a_rd_off && r2 != 2) request(2, 9, o2, 1, 0, rnd64(2), 8'hFF);
+			else if (r2 != 10 && rnd(2, 2)) request(2, r2, o2, 1, 0, rnd64(2), 8'hFF);
 			else request(2, r2, o2, 1, 1, 0, 0);
 		end
 		fin[2] = 1;
@@ -531,7 +589,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 	initial begin
 		for (n7 = 0; n7 < nops; n7 = n7 + 1) begin
 			wait_go(7); gap(7, 10);
-			if (rnd(7, 2)) begin
+			if (rnd(7, 2) && !vi_fb_only) begin
 				case (rnd(7, 3)) 0: b7 = 'hB0; 1: b7 = 'h60; default: b7 = 'h150; endcase
 				request(7, 7, poff(7, b7), b7, 1, 0, 0);
 			end else begin
@@ -557,7 +615,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 		for (n8 = 0; n8 < nops; n8 = n8 + 1) begin
 			wait_go(8); gap(8, 8);
 			r8 = rnd(8, 3) == 0 ? 11 : 12;
-			if (r8 == 12 && rnd(8, 2)) request(8, 12, poff(8, 1), 1, 0, rnd64(8), 8'hFF);
+			if (a_rd_off || (r8 == 12 && rnd(8, 2))) request(8, 12, poff(8, 1), 1, 0, rnd64(8), 8'hFF);
 			else request(8, r8, poff(8, 1), 1, 1, 0, 0);
 		end
 		fin[8] = 1;
@@ -568,7 +626,7 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1)
 	reg errflag = 0;
 	always @(posedge clk2x) if (err | err_fifo | err_req | err_rsp | err_rdp | err_rdpz | err_pi) errflag <= 1;
 	wire quiet = rspfifo_empty && rdpfifo_empty && rdpfifoZ_empty && PIfifo_empty && vifb_out == 0 &&
-	             mux.ddr3state == 0 && !m_we && !m_rd && quiet_mem && owner < 0;
+	             mux.ddr3state == 0 && !m_we && !m_rd && quiet_mem && fill_now == 0 && owner < 0;
 endmodule
 
 module n64_split_tb;
@@ -580,12 +638,23 @@ module n64_split_tb;
 	reg RESET = 0, reset_req = 0, a_hold = 0, b_hold = 0;
 	reg ref_on = 0;
 
-	n64tb_side #(.KIND(1)) dut(.clk1x(clk1x), .clk2x(clk2x), .RESET(RESET), .reset_req(reset_req), .a_hold(a_hold),
+`ifdef N64_TB_APOST
+	localparam DUT_KIND = 2;
+`else
+	localparam DUT_KIND = 1;
+`endif
+`ifdef N64_TB_REF_STRAIGHT
+	localparam REF_KIND = 1;
+`else
+	localparam REF_KIND = 0;
+`endif
+	n64tb_side #(.KIND(DUT_KIND), .TR(1)) dut(.clk1x(clk1x), .clk2x(clk2x), .RESET(RESET), .reset_req(reset_req), .a_hold(a_hold),
 		.b_hold(b_hold));
-	n64tb_side #(.KIND(0)) ref_(.clk1x(clk1x), .clk2x(clk2x), .RESET(1'b0), .reset_req(1'b0), .a_hold(1'b0),
+	n64tb_side #(.KIND(REF_KIND)) ref_(.clk1x(clk1x), .clk2x(clk2x), .RESET(1'b0), .reset_req(1'b0), .a_hold(1'b0),
 		.b_hold(1'b0));
 
 	integer c2 = 0, i, fails = 0, t0, t1, tidle, w, post = -1;
+	reg gold_check = 0;
 	always @(posedge clk2x) c2 = c2 + 1;
 
 	// watchdog: any client op open longer than WATCH clk2x cycles is a hang
@@ -647,26 +716,26 @@ module n64_split_tb;
 
 	task config_mem(input integer busy_a, input integer busy_b);
 		begin
-			dut.two.ma.lat_min = 4; dut.two.ma.lat_max = 48; dut.two.ma.busy_pct = busy_a; dut.two.ma.long_pct = 2;
-			dut.two.ma.long_add = 300;
-			dut.two.mb.lat_min = 4; dut.two.mb.lat_max = 30; dut.two.mb.busy_pct = busy_b; dut.two.mb.long_pct = 1;
-			ref_.one.ma.lat_min = 4; ref_.one.ma.lat_max = 40; ref_.one.ma.busy_pct = 15;
+			dut.ma.lat_min = 4; dut.ma.lat_max = 48; dut.ma.busy_pct = busy_a; dut.ma.long_pct = 2;
+			dut.ma.long_add = 300;
+			dut.mb.lat_min = 4; dut.mb.lat_max = 30; dut.mb.busy_pct = busy_b; dut.mb.long_pct = 1;
+			ref_.ma.lat_min = 4; ref_.ma.lat_max = 40; ref_.ma.busy_pct = 15;
 		end
 	endtask
 
 	task report;
 		integer e, r, off; reg [28:0] a; reg [63:0] x, y, g;
 		begin
-			e = dut.errs + dut.two.ma.errs + dut.two.mb.errs;
+			e = dut.errs + dut.ma.errs + dut.mb.errs;
 			$display("  dut: %0d reads (%0d words checked, %0d zero words under the reset request), %0d writes",
 				dut.nreads, dut.nchecked, dut.nzero, dut.nwrites);
 			$display("  port A: %0d writes, %0d reads, %0d writes dropped / %0d reads zero under the request",
-				dut.two.ma.nwr, dut.two.ma.nrd, dut.two.ma.nwdrop, dut.two.ma.nrzero);
+				dut.ma.nwr, dut.ma.nrd, dut.ma.nwdrop, dut.ma.nrzero);
 			$display("  port B: %0d writes, %0d reads, %0d writes dropped / %0d reads zero under the request",
-				dut.two.mb.nwr, dut.two.mb.nrd, dut.two.mb.nwdrop, dut.two.mb.nrzero);
+				dut.mb.nwr, dut.mb.nrd, dut.mb.nwdrop, dut.mb.nrzero);
 			if (dut.errflag) begin e = e + 1; $display("ERROR: a DDR3Mux error output was raised"); end
 			if (ref_on) begin
-				e = e + ref_.errs + ref_.one.ma.errs + ref_.errflag;
+				e = e + ref_.errs + ref_.ma.errs + ref_.errflag;
 				for (i = 0; i < 9; i = i + 1)
 					if (dut.cs[i] !== ref_.cs[i] || dut.cwords[i] != ref_.cwords[i]) begin
 						e = e + 1; $display("ERROR: client %0d read stream differs from the reference (%0d/%0d words)",
@@ -675,8 +744,7 @@ module n64_split_tb;
 				w = 0;
 				for (r = 0; r < 14; r = r + 1) for (off = 0; off < 16384; off = off + 1) begin
 					a = dut.rbase[r] + off;
-					x = a >= 29'h0618_0000 ? dut.two.ma.peek(a) : dut.two.mb.peek(a);
-					y = ref_.one.ma.peek(a); g = dut.gexp(r, off);
+					x = dut.peek(a); y = ref_.peek(a); g = dut.gexp(r, off);
 					if (x !== y || x !== g) begin
 						e = e + 1; if (e < 30) $display("ERROR: word %h: split %h, one memory %h, expected %h", a, x, y, g);
 					end
@@ -684,6 +752,26 @@ module n64_split_tb;
 				end
 				$display("  reference: %0d reads, %0d writes; %0d words compared in 14 regions; read streams of 9 clients compared",
 					ref_.nreads, ref_.nwrites, w);
+			end
+			if (DUT_KIND != 0) begin
+				$display("  A side: %0d writes put on A by the split (VI framebuffer %0d, savestate %0d, 64DD %0d), %0d with BURSTCNT != 1",
+					dut.a_wr_split, dut.a_wr_by_r[8], dut.a_wr_by_r[9], dut.a_wr_by_r[12], dut.a_bad_bc);
+				$display("  A side: %0d reads at A's model, %0d of them before an earlier A write had reached it; %0d writes reached it",
+					dut.a_rd_model, dut.a_order, dut.a_wr_model);
+				if (DUT_KIND == 2) $display("  A buffer: highest fill %0d, full for %0d clk2x", dut.maxfill, dut.fullcyc);
+				e = e + dut.a_bad_bc + dut.a_order;
+				if (dut.a_wr_split != dut.a_wr_model) begin
+					e = e + 1; $display("ERROR: %0d A writes never reached A's model", dut.a_wr_split - dut.a_wr_model);
+				end
+			end
+			if (gold_check) begin
+				w = 0;
+				for (r = 0; r < 14; r = r + 1) for (off = 0; off < 16384; off = off + 1) begin
+					a = dut.rbase[r] + off; x = dut.peek(a); g = dut.gexp(r, off);
+					if (x !== g) begin e = e + 1; if (e < 30) $display("ERROR: word %h: %h, expected %h", a, x, g); end
+					w = w + 1;
+				end
+				$display("  %0d words of both memories compared with the expected data", w);
 			end
 			if (post >= 0) begin
 				$display("  after the last pulse: %0d read words checked against the expected data", dut.nchecked - post);
@@ -698,7 +786,7 @@ module n64_split_tb;
 		if (!$value$plusargs("NOPS=%d", NOPS)) NOPS = 400;
 		if (!$value$plusargs("SEED=%d", SEED)) SEED = 1;
 		dut.reseed(SEED); ref_.reseed(SEED);
-		dut.two.ma.s = SEED * 3 + 1; dut.two.mb.s = SEED * 5 + 2; ref_.one.ma.s = SEED * 7 + 3;
+		dut.ma.s = SEED * 3 + 1; dut.mb.s = SEED * 5 + 2; ref_.ma.s = SEED * 7 + 3;
 		dut.nops = NOPS; ref_.nops = NOPS;
 		config_mem(20, 15);
 		repeat (10) @(posedge clk2x);
@@ -743,12 +831,12 @@ module n64_split_tb;
 			repeat (2000) @(posedge clk2x);
 			// stall A until a write to A is held; a read to A caught by the stall is let through first
 			a_hold = 1;
-			while (!(dut.m_we && dut.m_busy && dut.m_addr >= 29'h0618_0000)) begin
+			while (!(dut.pa_we && dut.pa_busy)) begin
 				@(posedge clk2x);
 				if (dut.m_rd && dut.m_addr >= 29'h0618_0000) begin a_hold = 0; repeat (100) @(posedge clk2x); a_hold = 1; end
 			end
 			repeat (20) @(posedge clk2x);
-			$display("  pulse while a write to A (%h) is held", dut.m_addr);
+			$display("  pulse while a write to A (%h) is held at A's port", dut.pa_addr);
 			t0 = c2;
 			RESET = 1; reset_req = 1;
 			repeat (20) @(posedge clk2x); a_hold = 0;
@@ -759,7 +847,39 @@ module n64_split_tb;
 			t0 = c2; pulse(150); idle_after(t0, "0x150 burst");
 			wait_fin; settle(20000);
 		end
+		5: begin
+			// A stalled 30 us (3750 clk2x) with A reads off: B's commands against the same window before the stall
+			dut.a_rd_off = 1; dut.go = 1;
+			repeat (3000) @(posedge clk2x);
+			t0 = dut.b_cmds; repeat (3750) @(posedge clk2x); t1 = dut.b_cmds - t0;
+			dut.maxfill = 0; a_hold = 1; t0 = dut.b_cmds; repeat (3750) @(posedge clk2x); a_hold = 0;
+			tidle = dut.b_cmds - t0;
+			$display("  B commands: %0d in 30 us before the stall, %0d in the 30 us A was stalled; buffer fill at most %0d",
+				t1, tidle, dut.maxfill);
+			if (tidle * 2 < t1) begin fails = fails + 1; $display("ERROR: B's commands did not proceed while A was stalled"); end
+			if (dut.maxfill >= 1024) begin fails = fails + 1; $display("ERROR: the buffer filled; the case needs room"); end
+			wait_fin; settle(20000); gold_check = 1;
+		end
+		6: begin
+			// A stalled until the buffer is full and 2000 clk2x longer; meanwhile only the VI framebuffer writes start
+			dut.a_rd_off = 1; dut.vi_fb_only = 1; dut.go = 1;
+			repeat (2000) @(posedge clk2x);
+			a_hold = 1; dut.only_vi = 1; t0 = c2;
+			while (!dut.apfull && c2 - t0 < 40000) @(posedge clk2x);
+			$display("  buffer full %0d clk2x after A stalled (fill %0d)", c2 - t0, dut.fill_now);
+			if (!dut.apfull) begin fails = fails + 1; $display("ERROR: the buffer never filled"); end
+			repeat (2000) @(posedge clk2x);
+			$display("  while full: DDR3Mux's write held (WE %0d, BUSY %0d)", dut.m_we, dut.m_busy);
+			if (!(dut.m_we && dut.m_busy)) begin fails = fails + 1; $display("ERROR: no back-pressure while full"); end
+			a_hold = 0; dut.only_vi = 0;
+			wait_fin; settle(40000); gold_check = 1;
+			$display("  buffer full for %0d clk2x; highest fill %0d", dut.fullcyc, dut.maxfill);
+			if (dut.maxfill != 1024 + 2 && dut.maxfill != 1024 + 1 && dut.maxfill != 1024) begin
+				fails = fails + 1; $display("ERROR: highest fill %0d, not the buffer's size", dut.maxfill);
+			end
+		end
 		endcase
+		if (CASE == 2) gold_check = 1;
 		report;
 		$display("%s case %0d", fails ? "FAIL" : "PASS", CASE);
 		$finish;

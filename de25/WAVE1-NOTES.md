@@ -410,3 +410,39 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
 - `n64_elab.sh` still fails at HEAD on `N64.sv`'s `'{sd_lba}` (T25's note). From a scratch copy without the two
   patterns, p1 (split), p1-ddr1 (fallback) and p2 elaborate with no implicit net.
 - Owed to T13: the split's four registers (`wleft`, `wside`, `owed`, `rside`) at 0 in `<rev>.powerup.txt`.
+
+## 2026-12-08 T11b (port-A posted-write buffer)
+
+- `de25/rtl/n64_ddr_apost.sv`: a 1024-entry FIFO of `{addr, be, data}` (101 bits, about 6 M20K at 1024 x 20)
+  between the split's A side and `DDRAM_*`, `clk_2x`, no reset (declaration initial values only). A write is taken
+  unless the RAM holds 1024; two more sit in the RAM's output register and on `DDRAM_*`, so 1026 writes can be
+  held. It drains one write a clock when `DDRAM_BUSY` is low. A read goes to `DDRAM_*` only once nothing is held,
+  and is combinational from then on (address, burst count and read data pass straight through).
+- `N64.sv`, under `MISTER_DE25_DDRAM2`: the split's A side is the `dda_*` nets; `n64_ddr_apost ddr_apost` joins
+  them to `DDRAM_*` unless `N64_DE25_NO_APOST`, which wires them straight (for B9's A/B run and as a fit lever; the
+  qsf line is T12's file and is not added here). `n64_de10_same.sh` passes (6 macro sets for `N64.sv`).
+- **Deviation: `de25/files_de25.qip` (T03's file) gains one line**, `rtl/n64_ddr_apost.sv`, or the Quartus build
+  would not find the module. `lint-a5.sh --strict --allow-missing` passes with it.
+- `tb/de25/n64_apost.sh`:
+  - U, `n64_apost_tb.sv`, the buffer alone against a queue model at sizes 2^10 and 2^3: about 72,000 writes and
+    7,900 reads each; with the master stalled it takes exactly 1026 (resp. 10) writes and then holds BUSY; one write
+    a clock with the master never busy (10,000 in 10,000 clocks); no read reaches the master before an earlier
+    write. Planted faults caught: the read not waiting for the drain, and no full test.
+  - S, T11's bench (`n64_split_tb.sv`, extended in this commit) with `N64_TB_APOST`: case 1 seeds 1-3 against one
+    memory and seed 1 against the split without the buffer (`N64_TB_REF_STRAIGHT`), every read word, the 9
+    clients' read streams and 229,376 words of memory equal; T11's cases 2-4 pass with the buffer (case 4's held
+    write is now held at A's model, behind the buffer). On every run: every write the split puts on A has
+    `BURSTCNT` 1 (6,200-12,800 per run: VI framebuffer, savestate and 64DD writes; both models also reject any
+    longer write from any client), and no read reaches A's model before every earlier A write (0 of 464-2,164).
+  - Case 5 (A stalled 30 us, A reads off): B took 72 commands during the stall against 73 in the 30 us before,
+    buffer fill at most 45. Without the buffer the same case gives 1 against 65 and fails, which the script requires.
+  - Case 6 (A stalled until full, then 2,000 `clk_2x` more): full after 2,252 `clk_2x`, highest fill 1026, DDR3Mux's
+    write held (WE and BUSY high) while full; after release all memory equals the expected data.
+  - With the split reset from `RESET` cases 2 and 3 still hang with the buffer in, as the script requires.
+- The B traffic in case 5 is light (the clients' programs, not a game's): it shows that B is not held, not the
+  rate a game reaches. G0b's P5 measures that on the board.
+- The bench's write-burst assertion covers the bench's client patterns. That the RTL clients write one word is from
+  their source: `rtl/savestates.vhd:170`, `rtl/PI_DD.vhd:316`, `rtl/cpu.vhd:841` (memorymux writes size 1), the
+  FIFO paths `rtl/DDR3Mux.vhd:289, 348, 362, 376, 442`.
+- `n64_elab.sh` from a scratch copy (T11's note): p1, p1-ddr1, p2 and an extra arm with `N64_DE25_NO_APOST` pass.
+- Owed to T13: the buffer's M20K count and its registers (`wp`, `rp`, `qv`, `ov`) at 0 in `<rev>.powerup.txt`.

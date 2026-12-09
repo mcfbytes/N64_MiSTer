@@ -693,18 +693,37 @@ wire  [7:0] dds_burstcnt, dds_be;
 wire [28:0] dds_addr;
 wire [63:0] dds_dout, dds_din;
 `ifdef MISTER_DE25_DDRAM2
+wire        dda_busy, dda_dout_ready, dda_rd, dda_we;
+wire  [7:0] dda_burstcnt, dda_be;
+wire [28:0] dda_addr;
+wire [63:0] dda_dout, dda_din;
 // Never reset (de25/SPEC.md 2.3): DDR3Mux has no reset and waits in WAITREAD for every word it is owed.
 de25_ddram_split #(.A_LO(29'h0618_0000), .A_HI(29'h0800_0000)) ddr_split
 (
    .clk(clk_2x), .rst(1'b0),
    .m_addr(dds_addr), .m_burstcnt(dds_burstcnt), .m_busy(dds_busy), .m_dout(dds_dout),
    .m_dout_ready(dds_dout_ready), .m_rd(dds_rd), .m_din(dds_din), .m_be(dds_be), .m_we(dds_we),
-   .a_addr(DDRAM_ADDR), .a_burstcnt(DDRAM_BURSTCNT), .a_busy(DDRAM_BUSY), .a_dout(DDRAM_DOUT),
-   .a_dout_ready(DDRAM_DOUT_READY), .a_rd(DDRAM_RD), .a_din(DDRAM_DIN), .a_be(DDRAM_BE), .a_we(DDRAM_WE),
+   .a_addr(dda_addr), .a_burstcnt(dda_burstcnt), .a_busy(dda_busy), .a_dout(dda_dout),
+   .a_dout_ready(dda_dout_ready), .a_rd(dda_rd), .a_din(dda_din), .a_be(dda_be), .a_we(dda_we),
    .b_addr(DDRAM2_ADDR), .b_burstcnt(DDRAM2_BURSTCNT), .b_busy(DDRAM2_BUSY), .b_dout(DDRAM2_DOUT),
    .b_dout_ready(DDRAM2_DOUT_READY), .b_rd(DDRAM2_RD), .b_din(DDRAM2_DIN), .b_be(DDRAM2_BE), .b_we(DDRAM2_WE)
 );
 assign DDRAM2_CLK = clk_2x;
+`ifdef N64_DE25_NO_APOST
+assign DDRAM_ADDR = dda_addr;  assign DDRAM_BURSTCNT = dda_burstcnt; assign DDRAM_RD = dda_rd;
+assign DDRAM_DIN = dda_din;    assign DDRAM_BE = dda_be;             assign DDRAM_WE = dda_we;
+assign dda_busy = DDRAM_BUSY;  assign dda_dout = DDRAM_DOUT;         assign dda_dout_ready = DDRAM_DOUT_READY;
+`else
+// Port A's writes posted (de25/SPEC.md 2.3), so a write held behind the scaler does not hold DDRAM2's traffic.
+n64_ddr_apost ddr_apost
+(
+   .clk(clk_2x),
+   .s_addr(dda_addr), .s_burstcnt(dda_burstcnt), .s_busy(dda_busy), .s_dout(dda_dout),
+   .s_dout_ready(dda_dout_ready), .s_rd(dda_rd), .s_din(dda_din), .s_be(dda_be), .s_we(dda_we),
+   .m_addr(DDRAM_ADDR), .m_burstcnt(DDRAM_BURSTCNT), .m_busy(DDRAM_BUSY), .m_dout(DDRAM_DOUT),
+   .m_dout_ready(DDRAM_DOUT_READY), .m_rd(DDRAM_RD), .m_din(DDRAM_DIN), .m_be(DDRAM_BE), .m_we(DDRAM_WE)
+);
+`endif
 `else
 assign DDRAM_ADDR = dds_addr;  assign DDRAM_BURSTCNT = dds_burstcnt; assign DDRAM_RD = dds_rd;
 assign DDRAM_DIN = dds_din;    assign DDRAM_BE = dds_be;             assign DDRAM_WE = dds_we;
