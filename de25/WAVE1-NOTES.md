@@ -284,3 +284,27 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   registers or the clock are missing or the count is not 152. `n64rl_t93 -> n64rl_ps` has no exception.
 - `de25/bench/t04-ram.md`'s `DCACHE` row now points to T05.
 - Owed at T13: M20K inference, the 152-register match, the timing report lines (t05-dcache.md "Owed").
+
+## 2026-12-08 T12, T07b
+
+### T12 (aaf336f)
+- `N64_DE25.qpf` and `.qsf` from PSX's, with the section 4.2 phase-1 macros (`MISTER_OCRAM_FIO_GAP=5` included),
+  `MISTER_DE25_DDRAM2` with `de25_emif_b.ip` and `de25_lp4b_pins.tcl`, the section 5.5 PLL sites, and the phase-2
+  macros and fit levers 2, 5-8 as commented lines. No `_DDRAM2_FB` or `_CASC` (spec 2.2, 3.1).
+- `N64_DE25.sdc` is listed in the qsf after both qips (T08 left it unlisted), not in `files_de25.qip`, which T03 owns.
+- The root `.gitignore` already had the five section 5.5 lines (T01). `de25/ip/*.ip` and `baseline_hps.tcl` are
+  generated and ignored; `lint-a5.sh --strict --allow-missing` passes ((S), (W) and the macros read), but (H)'s
+  baseline check and (P) are skipped until `fetch-baseline.sh` and a fit.
+- Lever 5 (n64top generics) and 7 (`N64_DE25_NO_APOST`) name things T11b and T25 create; the macro line only
+  comments them out.
+
+### T07b
+- `tb/de25/n64_ghdl_top.sh`: GHDL 5.0.1, `--std=08 -frelaxed -fsynopsys`, 74 VHDL files in `files_de25.qip`'s order and
+  libraries (`mem`, `work`), `n64top` elaborated (0 unbound-component messages).
+- GHDL cannot read `n64_ram_a5.sv`: `n64_a5_tdp` is the bench model; the other four forms are port-only stub entities
+  generated from `n64_ram_a5.vhd`'s component declarations (so port and generic maps are checked, behaviour is not).
+- **GHDL-only error, workaround in the bench:** `rtl/VI_videoout.vhd:625, 626, 646, 647` pass `to_integer(overlay_xpos)`
+  to `VI_overlay`'s `integer range 0 to 2047 / 1023` ports; GHDL reports "bounds or direction of actual don't match"
+  at elaboration (the values fit: 10-bit unsigned). Quartus accepts it. The bench analyses a copy of
+  `VI_overlay.vhd` with the two port subtypes widened to `integer`; the source is untouched. Fixing it in the source
+  (an intermediate signal of the port's subtype) is DE10-neutral but touches shared VHDL: owner's call.
