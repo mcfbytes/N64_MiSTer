@@ -1,3 +1,23 @@
+//============================================================================
+//
+//  MiSTer Audio mixing & filtering
+//  (c)2020-2026 Alexey Melnikov
+//
+//  This program is free software; you can redistribute it and/or modify it
+//  under the terms of the GNU General Public License as published by the Free
+//  Software Foundation; either version 2 of the License, or (at your option)
+//  any later version.
+//
+//  This program is distributed in the hope that it will be useful, but WITHOUT
+//  ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+//  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+//  more details.
+//
+//  You should have received a copy of the GNU General Public License along
+//  with this program; if not, write to the Free Software Foundation, Inc.,
+//  51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+//
+//============================================================================
 
 module audio_out
 #(
@@ -20,6 +40,7 @@ module audio_out
 	input  [23:0] cy2,
 
 	input  [4:0] att,
+	input  [1:0] boost,
 	input  [1:0] mix,
 
 	input        is_signed,
@@ -72,6 +93,9 @@ always @(posedge clk) begin
 	end
 end
 
+`ifdef MISTER_DE25
+wire [15:0] al, ar, audio_l_pre, audio_r_pre;
+`endif
 i2s i2s
 (
 	.reset(reset),
@@ -115,22 +139,42 @@ sigma_delta_dac #(15) sd_r
 );
 
 reg sample_ce;
+`ifdef MISTER_DE25
+// MISTER_DE25: this block's registers with initial values, in a scope of the block's own outside it (Quartus Prime
+// Pro applies an initial value declared inside an always block on every clock, Warning 16754); one value at
+// configuration, as on the DE10. The scope keeps the names apart from the other blocks' (cnt, div).
+if (1) begin : de25_sample
+reg [8:0] div = 0;
+reg [1:0] add = 0;
+`endif
 always @(posedge clk) begin
+`ifndef MISTER_DE25
 	reg [8:0] div = 0;
 	reg [1:0] add = 0;
+`endif
 
 	div <= div + add;
 	if(!div) begin
 		div <= 2'd1 << sample_rate;
-		add  <= 2'd1 << sample_rate;
+		add <= 2'd1 << sample_rate;
 	end
 
 	sample_ce <= !div;
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg flt_ce;
+`ifdef MISTER_DE25
+// MISTER_DE25: as de25_sample, for this block's cnt.
+if (1) begin : de25_flt
+reg [31:0] cnt = 0;
+`endif
 always @(posedge clk) begin
+`ifndef MISTER_DE25
 	reg [31:0] cnt = 0;
+`endif
 
 	flt_ce = 0;
 	cnt = cnt + {flt_rate[30:0],1'b0};
@@ -139,6 +183,9 @@ always @(posedge clk) begin
 		flt_ce = 1;
 	end
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 reg [15:0] cl,cr;
 always @(posedge clk) begin
@@ -153,9 +200,17 @@ always @(posedge clk) begin
 end
 
 reg a_en1 = 0, a_en2 = 0;
+`ifdef MISTER_DE25
+// MISTER_DE25: as de25_sample, for this block's dly1 and dly2.
+if (1) begin : de25_aen
+reg  [1:0] dly1 = 0;
+reg [14:0] dly2 = 0;
+`endif
 always @(posedge clk, posedge reset) begin
+`ifndef MISTER_DE25
 	reg  [1:0] dly1 = 0;
 	reg [14:0] dly2 = 0;
+`endif
 
 	if(reset) begin
 		dly1 <= 0;
@@ -175,6 +230,9 @@ always @(posedge clk, posedge reset) begin
 		end
 	end
 end
+`ifdef MISTER_DE25
+end
+`endif
 
 wire [15:0] acl, acr;
 IIR_filter #(.use_params(0)) IIR_filter
@@ -221,12 +279,15 @@ DC_blocker dcb_r
 	.dout(adr)
 );
 
+`ifndef MISTER_DE25
 wire [15:0] al, audio_l_pre;
+`endif
 aud_mix_top audmix_l
 (
 	.clk(clk),
 	.ce(sample_ce),
 	.att(att),
+	.boost(boost),
 	.mix(mix),
 
 	.core_audio(adl),
@@ -237,12 +298,15 @@ aud_mix_top audmix_l
 	.out(al)
 );
 
+`ifndef MISTER_DE25
 wire [15:0] ar, audio_r_pre;
+`endif
 aud_mix_top audmix_r
 (
 	.clk(clk),
 	.ce(sample_ce),
 	.att(att),
+	.boost(boost),
 	.mix(mix),
 
 	.core_audio(adr),
@@ -261,6 +325,7 @@ module aud_mix_top
 	input             ce,
 
 	input       [4:0] att,
+	input       [1:0] boost,
 	input       [1:0] mix,
 
 	input      [15:0] core_audio,
@@ -271,11 +336,34 @@ module aud_mix_top
 	output reg [15:0] out = 0
 );
 
-reg signed [16:0] a1, a2, a3, a4;
+localparam boost_f1 = 4;
+localparam boost_a1 = 2;
+localparam boost_x1 = ((32767 * (boost_f1 - 1)) / ((boost_f1 * boost_a1) - 1)) + 1;
+localparam boost_b1 = boost_x1 * boost_a1;
+
+localparam boost_f2 = 8;
+localparam boost_a2 = 4;
+localparam boost_x2 = ((32767 * (boost_f2 - 1)) / ((boost_f2 * boost_a2) - 1)) + 1;
+localparam boost_b2 = boost_x2 * boost_a2;
+
+localparam  [1:0][2:0] boost_f = '{$clog2(boost_f2), $clog2(boost_f1)};
+localparam  [1:0][2:0] boost_a = '{$clog2(boost_a2), $clog2(boost_a1)};
+localparam [1:0][15:0] boost_x = '{boost_x2[15:0], boost_x1[15:0]};
+localparam [1:0][15:0] boost_b = '{boost_b2[15:0], boost_b1[15:0]};
+
+reg signed [15:0] a1;
+reg signed [16:0] a2, a3, a4;
+reg [15:0] v0, v1;
+reg s0,s1;
 always @(posedge clk) if (ce) begin
 
-	a1 <= {core_audio[15],core_audio};
-	a2 <= a1 + {linux_audio[15],linux_audio};
+	v0 <= core_audio[15] ? (~core_audio) + 1'd1 : core_audio;
+	s0 <= core_audio[15];
+	v1 <= (v0 < boost_x[boost[1]]) ? (v0 << boost_a[boost[1]]) : (((v0 - boost_x[boost[1]]) >> boost_f[boost[1]]) + boost_b[boost[1]]);
+	s1 <= s0;
+
+	a1 <= boost ? (s1 ? ~(v1-1'd1) : v1) : core_audio;
+	a2 <= {a1[15],a1} + {linux_audio[15],linux_audio};
 
 	pre_out <= a2[16:1];
 
