@@ -209,6 +209,38 @@ wire clk_2x;
 wire clk_vid;
 wire pll_locked;
 
+`ifdef MISTER_DE25
+wire clk_sdram;  // pll's phase-shifted output; rtl/sdram.sv's de25_sdram_clk drives SDRAM_CLK from it
+wire pll2_locked_ntsc, pll2_locked_pal;
+wire pll2_pal;  // status[79], assigned below its declaration
+
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk_1x),
+	.outclk_1(clk_93),
+	.outclk_2(clk_2x),
+	.outclk_3(clk_sdram),
+	.locked(pll_locked)
+);
+
+pll2 pll2
+(
+	.refclk(PLL_REFCLK),
+	.rst(PLL_REFRST),
+	.clk_fab(CLK_50M),
+	.pal(pll2_pal),
+	.outclk_0(clk_vid),
+	.locked_ntsc(pll2_locked_ntsc),
+	.locked_pal(pll2_locked_pal)
+);
+
+// Any of the three PLLs unlocked, two flops into clk_1x; it feeds n64top's pll_unlocked (error bit 31).
+reg [1:0] pll_unlocked_sr = 2'b11;
+always @(posedge clk_1x) pll_unlocked_sr <= {pll_unlocked_sr[0], ~(pll_locked & pll2_locked_ntsc & pll2_locked_pal)};
+wire pll_unlocked = pll_unlocked_sr[1];
+`else
 pll pll
 (
 	.refclk(CLK_50M),
@@ -280,6 +312,7 @@ always @(posedge CLK_50M) begin : cfg_block
 		endcase
 	end
 end
+`endif
 
 wire reset_or = RESET | buttons[1] | status[0];
 
@@ -405,6 +438,9 @@ parameter CONF_STR = {
 
 wire  [1:0] buttons;
 wire [127:0] status;
+`ifdef MISTER_DE25
+assign pll2_pal = status[79];
+`endif
 wire        forced_scandoubler;
 
 wire [19:0] joy;

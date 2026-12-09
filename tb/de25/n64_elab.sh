@@ -115,7 +115,33 @@ for f in de25/rtl/*.sv de25/rtl/*.v; do
 	DESRC="$DESRC $f"
 done
 
-SRC="tb/de25/de25_stubs.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb/de25/audio_out_stub.sv de25/de25_top.sv
+# the framework's one-output de25_pll_core stub becomes N64's four outputs, and the video PLLs and selector are added
+python3 -I - tb/de25/de25_stubs.sv "$O/de25_stubs_n64.sv" <<'PYEOF'
+import re, sys
+t = open(sys.argv[1]).read()
+t, n = re.subn(r'^module de25_pll_core\(.*?^endmodule\n', '', t, flags=re.M | re.S)
+assert n == 1
+t = t.replace('`default_nettype wire', '')
+t += """module de25_pll_core(input wire refclk, input wire rst, output wire outclk_0, output wire outclk_1,
+	output wire outclk_2, output wire outclk_3, output wire locked);
+assign outclk_0 = refclk; assign outclk_1 = refclk; assign outclk_2 = refclk; assign outclk_3 = refclk;
+assign locked = 1'b1;
+endmodule
+module de25_pll_vid(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk; assign locked = 1'b1;
+endmodule
+module de25_pll_vid_alt(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk; assign locked = 1'b1;
+endmodule
+module de25_clkmux(input wire inclk0x, input wire inclk1x, input wire clkselect, input wire ena, output wire outclk);
+assign outclk = ena ? (clkselect ? inclk1x : inclk0x) : 1'b0;
+endmodule
+`default_nettype wire
+"""
+open(sys.argv[2], 'w').write(t)
+PYEOF
+
+SRC="$O/de25_stubs_n64.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb/de25/audio_out_stub.sv de25/de25_top.sv
  sys/de25/sys_top_de25.sv sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv sys/de25/hps_lw_bridge_a5.sv
  sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv
  sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv

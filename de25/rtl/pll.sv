@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //============================================================================
-//  pll.sv -- the Template core's clock on the DE25-Nano (de25/README.md)
+//  pll.sv -- the N64 core's clocks on the DE25-Nano (de25/SPEC.md 3.1)
 //
 //  This program is free software; you can redistribute it and/or modify it
 //  under the terms of the GNU General Public License as published by the Free
@@ -18,28 +18,26 @@
 
 `default_nettype none
 
-// CONTRACT. The module Template.sv instantiates as `pll` (rtl/pll.v on the DE10, a Cyclone V PLL), with its ports,
-// so Template.sv builds unchanged. On the DE25 it wraps de25_pll_core, an IOPLL made by de25/ip/make-ip.sh for the
-// core's own frequencies (Template: 20 MHz) from refclk_hz.
-// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
-// FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
-// and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
-// release, and locks to a running reference. Template.sv ties `rst` to 0 and emu has no stage-2 reset port, so a
-// warm reboot (stage 2 reset with its clocks running) does not reset this PLL: it keeps running, as the DE10's does.
-// `por` has no reset input by design: it is this clock's power-on reset.
+// The module N64.sv instantiates as `pll` under MISTER_DE25: de25_pll_core from de25/core_mhz, one VCO, 50 MHz in.
+// outclk_0 clk_1x 62.5, outclk_1 clk_93 93.75, outclk_2 clk_2x 125, outclk_3 62.5 at the swept phase (SDRAM_CLK).
+// refclk is CLK_50M, which has no edge before the release: `por` holds the IOPLL in reset until 15 cycles later.
 
 module pll
 (
 	input  wire refclk,
 	input  wire rst,
 	output wire outclk_0,
+	output wire outclk_1,
+	output wire outclk_2,
+	output wire outclk_3,
 	output wire locked
 );
 
 reg [3:0] por = 4'hF;
 always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
 
-de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .locked(locked));
+de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
+	.outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
 
 endmodule
 

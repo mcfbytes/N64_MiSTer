@@ -69,3 +69,20 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   reads the 64DD image back through the aperture while the scaler is busy.
 - `upstream Main` is the checkout `/mnt/source/Main_MiSTer_master` as it was on 2026-12-08; HOST.md does not name that
   path's last commit message.
+
+## 2026-12-08 T08 (clocks)
+
+- Files: `de25/core_mhz`, `vid_mhz`, `vid_alt_mhz`, `rtl/pll.sv` (4 outputs, `por` on `CLK_50M`), `rtl/pll2.sv`,
+  `N64_DE25.sdc`, `N64.sv` guards. All three `pll-search.py` results equal the spec (section 3.1, 3.2).
+- `pll2` has two lock outputs, `locked_ntsc` and `locked_pal`, not one: both must reach `pll_unlocked`
+  (a selected-only lock would hide a dead PAL PLL). `N64.sv` ORs them with `pll_locked` through 2 flops on `clk_1x`
+  into `wire pll_unlocked`, which T25 connects to `n64top`.
+- `pll2`'s `pal` input is `status[79]` through `pll2_pal`, assigned after `status` is declared (a port bit-select of
+  an undeclared name is an implicit net). MPAL's `region == 2'b01` select waits for T20.
+- `SDRAM_CLK` is not driven in the DE25 branch: PLL output 3 is the net `clk_sdram`, for T09's `de25_sdram_clk`.
+- `N64_DE25.sdc` names `*|emu|pll_unlocked_sr[0]` and `*|emu|sdram_init_sr[0]` in false paths; the second register
+  is T09's (the name is PSX's) and the first is this commit's. The datacache relay constraints (spec 5.4) are T05's
+  and are not in the file yet. The file is not yet listed in any qip/qsf (T12/T13).
+- `tb/de25/n64_elab.sh` (T01b's) now makes `$O/de25_stubs_n64.sv`: the framework's one-output `de25_pll_core` stub
+  replaced by N64's four outputs, plus stubs for `de25_pll_vid`, `de25_pll_vid_alt` and `de25_clkmux`.
+- Not run: ipgen (T13) and any timing report; the SDC is unexercised.
