@@ -51,3 +51,21 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   (`N64.sv:253, 254, 645`, `rtl/savestate_ui.sv:43`, `rtl/sdram.sv:117`) as core-file list entries.
   `lint-a5.sh` reads only Verilog list entries, so the VHDL list is checked by `n64_ram_sites.py` against
   `rtl/*.vhd` (every file listed, replaced or knowingly unlisted; library placement of five files).
+
+## 2026-12-08 T17
+
+- `de25/HOST.md` written from SPEC.md sections 4.5, 2.6, 2.7 and 4.3. Every line cited was re-read in this
+  tree, in the upstream Main checkout or in the Buildroot documents; no cited line was found wrong.
+- Added to the spec's H0-H10, from upstream Main's code (cited in the file):
+  - the addresses and indices come from the core's `CONF_STR` (`N64.sv:296-300`), which the host reads;
+  - the host sends the download size with the start frame (`user_io_set_download(1, size)`), because the core reads
+    its ROM size from `ioctl_addr` at the end of the download (`N64.sv:605-609`, `sys/hps_io.sv:1299-1300`);
+  - upstream Main clears the IPL and boot regions with `memset` before copying (`support/n64/n64.cpp:2459-2460`):
+    through the aperture those are stores, which the write-combining mapping must also make visible (H2);
+  - the order of steps for a cart load, a 64DD load, a save, a savestate load and cheats.
+- The aperture reaches core addresses `0x1E00_0000` to `0x4000_0000` only (`docs/DE25.md:332-334`), so RDRAM at
+  `0x3000_0000` is the one core window the aperture does not hold; HOST.md says so under H0/H1.
+- Not decided here (stated in HOST.md as INFERRED): that H2's barrier is needed, and what the host sees when it
+  reads the 64DD image back through the aperture while the scaler is busy.
+- `upstream Main` is the checkout `/mnt/source/Main_MiSTer_master` as it was on 2026-12-08; HOST.md does not name that
+  path's last commit message.
