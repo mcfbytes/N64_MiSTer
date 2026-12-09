@@ -112,3 +112,18 @@ Deviations and findings of the wave-1 tasks, one dated section per task group.
   unguarded edit fails it.
 - `lint-a5.sh` was not run: no DE25 qsf yet (T12). The preprocessed DE25 text has no initial value inside an
   `always` block.
+
+## 2026-12-08 G1
+
+- `tb/de25/n64_floor.sh` + `tb/de25/n64_floor_tb.vhd`; result `de25/bench/g1-floor.md`. L_floor, RD to last word:
+  26 `clk_2x` (208 ns) when the read issues between `clk_1x` edges, 27 (216 ns) when it issues on one; the same
+  for 1, 2 and 4 words and for one-word gaps between beats. Section 2.4's INFERRED 24-26 is replaced by that.
+- Beyond the spec's list: a second alignment case (a PI FIFO write delays the read by one `clk_2x`), beats one
+  edge apart as well as back to back, and data checks. The RSP, RDP and VI are not instantiated: the bench
+  drives their requests with their burst lengths and checks the words with RDP's fill logic (`RDP.vhd:773-795`).
+- Finding for T11b and T21a: RDP-style fills lose words if the first word comes less than 3 `clk_2x` after RD
+  (`rdram_granted` is high on 2 edges). No DE25 adapter may answer a read that fast, e.g. from a write buffer.
+- The spec's floor of 15 `clk_1x` reads as 18 in the bench's count (CPU request edge to the edge that sees
+  `mem_done`); the extra 3 are the request register, the count's last step and the `mem_done` register.
+- `N64_FLOOR_REV=a3139ec` takes the four rtl files from that commit, for T25's equality check; it passes today.
+  A planted change (memorymux floor 15 to 16) makes the table comparison fail.
