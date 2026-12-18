@@ -544,8 +544,9 @@ output (log: `/mnt/source/n64-pll-out/pll-search.log`); the DE10 columns are ari
   every change of region; VCLK is disturbed while the PLL relocks. The DE25 switches between running clocks: a
   stop of a few cycles, never a short pulse. Same trigger, same three rates; a region change in the middle of a
   game is UNMEASURED on both (FW:docs/DE25_PLL.md caveat 11).
-- **The select today**: `pll2_region` is `{1'b0, status[79]}`, the bit a3139ec's `cfg_block` reads, so MPAL is
-  built but not selectable until T20 makes it `status[80:79]` (c386c40's `region`).
+- **The select today**: `pll2_region` is `{1'b0, status[79]}`, the bit a3139ec's `cfg_block` reads. The MPAL PLL
+  is built only with `N64_DE25_MPAL` (fit 2: an IOPLL with no used output fails, Error 19252); until then input 2 is
+  tied low and select 2 maps to NTSC. T20 sets the macro and the site line, and makes the select `status[80:79]`.
 - The DE10's `pll2`, `pll_cfg_small` and `cfg_block` (`N64.sv:223-282`) go under `` `ifndef MISTER_DE25 ``.
 - **Every `locked` (core, NTSC, PAL, MPAL) reaches the error overlay.** An unlocked IOPLL still makes a clock, and
   the shell has no lock status word (FW:docs/DE25_PLL.md:241-243).
@@ -576,7 +577,7 @@ The `pll_pix` cascade (old T26 first form) is refused on route A: no core clock 
 - **Decision (2026-12-18): a third PLL**, `de25_pll_vid_alt2` at 48.627451 MHz (-17.91 ppm), at
   `IOPLL_X106_Y2_N346`, the HVIO site the NTSC PLL left, and input 2 of `de25_clkmux4`. It replaces the earlier
   plan of running MPAL on the NTSC PLL (+1100 ppm).
-- Until T20 the select cannot reach it (§3.2, "The select today"). T20 changes only `pll2_region`.
+- Until T20 it is not built (§3.2, "The select today"); its IP, site and selector input stay reserved.
 
 ### 3.5 What is dropped
 
@@ -935,9 +936,9 @@ able to elaborate `n64top` (T07b checks, after T05).
   | core `pll` (the cascade's upstream) | `IOPLL_X63_Y0_N91` (IO96B) | BF23 (`CLK_50M`) |
   | `pll2|pll_vid`, NTSC (the downstream) | `IOPLL_X63_Y0_N0` (IO96B) | `clk_93`, the core `pll`'s `outclk_1` |
   | `pll2|pll_vid_alt`, PAL | `IOPLL_X121_Y31_N846` (HVIO, 6H) | BF23 (`PLL_REFCLK`) |
-  | `pll2|pll_vid_alt2`, MPAL | `IOPLL_X106_Y2_N346` (HVIO, 6F) | BF23 (`PLL_REFCLK`) |
+  | `pll2|pll_vid_alt2`, MPAL (T20, `N64_DE25_MPAL`) | `IOPLL_X106_Y2_N346` (HVIO, 6F), reserved | BF23 (`PLL_REFCLK`) |
 
-  9 of 11 PLLs (2026-12-18, §3.2), counting the HPS's EMIF at `IOPLL_X63_Y53_N84`: every bank-2A IO96B site and
+  9 of 11 PLLs with MPAL (8 until T20; 2026-12-18, §3.2), counting the HPS's EMIF at `IOPLL_X63_Y53_N84`: every bank-2A IO96B site and
   every HVIO site, PSX's route-A count. The cascade's two ends are IO96B sites, as a cascade needs
   (FW:docs/DE25_PLL.md 2.4); `pll_up`'s usual site `N0` holds the NTSC PLL. Free: `IOPLL_X63_Y53_N0` (bank 3A,
   never ours) and the eleventh, which no fit here has shown. One clock-control block more than before: none.
@@ -1206,8 +1207,8 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
 - Depends: T16; the host Main meeting H4.
 
 **T20. Upstream sync.** Tier S, reviewed by O. [Q: one DE25 build, one DE10 Quartus 17 build]
-- Do: merge `origin/main` into `de25-n64-de10base` and into `de25-n64`; `pll2_region` becomes `status[80:79]`
-  (§3.2, the MPAL PLL is already built); re-run T04's site script, the T05, T09-T11b and T25 benches and both rule scripts.
+- Do: merge `origin/main` into `de25-n64-de10base` and into `de25-n64`; `pll2_region` becomes `status[80:79]`;
+  uncomment `N64_DE25_MPAL` and the MPAL site line in `N64_DE25.qsf` (§3.2); re-run T04's site script, the T05, T09-T11b and T25 benches and both rule scripts.
 - Accept: benches pass; the DE25 build meets timing; the DE10 revision of `de25-n64` compiles and meets
   timing with every shared VHDL edit in it (§5.6); README states the three rates' ppm (§3.2).
 - Depends: T16.
@@ -1250,7 +1251,7 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
   PLLs and `de25_clkmux4`; the qsf sites of §5.5; `N64_DE25.sdc` with three exclusive video clocks. Benches pass
   (`de25/ROUTEA-NOTES.md`, "VCLK after the owner's decision").
 - Accept: ipgen reads "Able to implement PLL with user settings" for `de25_pll_core` (as an upstream),
-  `de25_pll_vid` (93.75 MHz reference), `de25_pll_vid_alt2` and `de25_clkmux4`; the fit places 9 of 11 PLLs at the
+  `de25_pll_vid` (93.75 MHz reference), `de25_pll_vid_alt2` and `de25_clkmux4`; the fit places 8 of 11 PLLs (9 after T20) at the
   §5.5 sites with the hash `DF9589F2...` and timing met; `lint-a5` (U) passes. Board: B1's lock bit clear, and VCLK
   counted against BF23 in each region (NTSC 48.681973, PAL 49.655172, MPAL after T20 48.627451 MHz).
 - If ipgen or the fit refuses the cascade: the no-cascade fallback of §3.3 (`de25/vid_mhz` `48.684211`, NTSC

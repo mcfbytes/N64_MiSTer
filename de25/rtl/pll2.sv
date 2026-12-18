@@ -20,6 +20,7 @@
 
 // N64.sv's `pll2` under MISTER_DE25: clk_vid at the region's rate (de25/SPEC.md 3.2-3.4). NTSC is de25_pll_vid,
 // cascaded from the core pll's clk_93 (de25/vid_casc); PAL and MPAL are fixed IOPLLs at HVIO sites on PLL_REFCLK.
+// The MPAL PLL is built only with N64_DE25_MPAL (T20, with the 2-bit region); without it input 2 is tied low.
 
 module pll2
 (
@@ -40,14 +41,21 @@ wire clk_ntsc, clk_pal, clk_mpal;
 de25_pll_vid      pll_vid     (.refclk(casc_ref), .rst(casc_rst), .permit_cal(casc_permit), .outclk_0(clk_ntsc),
                                .locked(locked_ntsc));
 de25_pll_vid_alt  pll_vid_alt (.refclk(refclk), .rst(rst), .outclk_0(clk_pal),  .locked(locked_pal));
+`ifdef N64_DE25_MPAL
 de25_pll_vid_alt2 pll_vid_alt2(.refclk(refclk), .rst(rst), .outclk_0(clk_mpal), .locked(locked_mpal));
+localparam [1:0] MPAL_SEL = 2'b10;
+`else
+assign clk_mpal = 1'b0;
+assign locked_mpal = 1'b1;
+localparam [1:0] MPAL_SEL = 2'b00;
+`endif
 
 // Stage 2 has no clock edge before the release: the selector's enable opens on CLK_50M's second edge.
 reg [1:0] rel = 2'b00;
 always @(posedge clk_fab) rel <= {rel[0], 1'b1};
 
-// Input 3 is tied low and never selected: a glitch-free switch away from a stopped clock never completes.
-wire [1:0] sel = (region == 2'b11) ? 2'b00 : region;
+// A tied-low input is never selected: a glitch-free switch away from a stopped clock never completes.
+wire [1:0] sel = (region == 2'b11) ? 2'b00 : (region == 2'b10) ? MPAL_SEL : region;
 de25_clkmux4 sel_vid(.inclk0x(clk_ntsc), .inclk1x(clk_pal), .inclk2x(clk_mpal), .inclk3x(1'b0), .clkselect(sel),
 	.ena(rel[1]), .outclk(outclk_0));
 

@@ -7,13 +7,14 @@
 #   p1-ddr1   phase 1 without MISTER_DE25_DDRAM2 (the fallback build: the core's RAM on DDRAM)
 #   p2        phase 1 plus every phase 2 macro
 #   p1-noapost phase 1 with N64_DE25_NO_APOST (port A straight through, fit lever 7)
+#   p1-mpal    phase 1 with N64_DE25_MPAL (the MPAL PLL, T20)
 # A module the DE25 files do not define yet (pll, pll2, pll_cfg_small) is stubbed and listed as STUBBED; an
 # implicit net, or any compile error, fails the arm. Missing GHDL (it makes sys/ascal's netlist) exits 2.
 # usage: tb/de25/n64_elab.sh [ARM...]     env: DE25_TB_OUT (default tb/out/de25), DE25_TB_IMAGE (host without iverilog >= 12)
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
-ARMS=${*:-p1 p1-ddr1 p2 p1-noapost}
+ARMS=${*:-p1 p1-ddr1 p2 p1-noapost p1-mpal}
 mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	if command -v ghdl >/dev/null && { [ ! -f "$O/ascal_nl.v" ] || [ sys/ascal.vhd -nt "$O/ascal_nl.v" ]; }; then
@@ -182,6 +183,7 @@ for arm in $ARMS; do
 		p1-ddr1) D="$BASE";;
 		p2) D="$BASE $DDR2 $P2";;
 		p1-noapost) D="$BASE $DDR2 -DN64_DE25_NO_APOST";;
+		p1-mpal) D="$BASE $DDR2 -DN64_DE25_MPAL";;
 		*) echo "n64_elab: unknown arm $arm" >&2; exit 2;;
 	esac
 	# shellcheck disable=SC2086

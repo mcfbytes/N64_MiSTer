@@ -98,7 +98,7 @@ These framework checks do not apply to this tree: `tb/offstate.sh` and `tb/stati
 2. `de25/tools/fetch-baseline.sh` (not Quartus), then T13a `de25/tools/build.sh --ipgen-only N64_DE25` in
    `/mnt/source/N64_MiSTer`.
 3. T13b, the first DE25 build: `de25/tools/build.sh --detached N64_DE25`, then `--from reports`. Expect the HPS IO
-   hash `DF9589F2…` at 0x6A374, 9 of 11 PLLs at the SPEC 5.5 sites, `lint-a5` (P, T, U) and `port-check --post`
+   hash `DF9589F2…` at 0x6A374, 8 of 11 PLLs at the SPEC 5.5 sites, `lint-a5` (P, T, U) and `port-check --post`
    passing.
 
 No tester needs a rebuild.
@@ -118,7 +118,8 @@ Detail and the rejected options: SPEC 3.2-3.4, 5.5, 8 item 2, T26.
   the 4-output core PLL and `SDRAM_CLK` to an HVIO site with three gated clocks where bank 6F reaches one gate.
   The cascade comes from the core PLL instead (FW 7c9ca80, `de25/vid_casc`), so the core PLL keeps its site,
   counters and SDRAM phase, and the HVIO site the NTSC PLL leaves takes the MPAL PLL.
-- PLLs: 9 of 11. `N91` core (upstream), `N0` NTSC (downstream), `X121_Y31` PAL, `X106_Y2` MPAL, `de25_clkmux4`.
+- PLLs: 8 of 11 until T20 sets `N64_DE25_MPAL` (fit 2, below). `N91` core (upstream), `N0` NTSC (downstream),
+  `X121_Y31` PAL, `X106_Y2` MPAL (reserved), `de25_clkmux4`.
 - **std_logic generics** (found in the SNES port): Quartus Pro maps a Verilog value to a VHDL std_logic generic by
   position, so `1'b1` reached n64top's `use2Xclock` and `DE25_ERRBITS` as 'X'. Under `MISTER_DE25` both are `3`
   now ('1'), 79a99f4. No build had run with the bad values.
@@ -163,3 +164,11 @@ Fit 1's three 16788 warnings in N64 files are fields never assigned upstream, th
 `rdram_writeMask`/`rdram_dataWrite` index 3 (PI only reads) and `videoout_request.lineInNext` in
 `VI_videoout_async` (its initial value 0). To check in fit 2's report: no latch on `color_1_A`
 (`RDP_BlendColor.vhd:72`, choices 0-3 complete with `others => null`); GHDL infers one.
+
+## Fit 2 (2026-12-18): the MPAL PLL waits for T20
+
+Synthesis passed (214 RAM blocks, 82 DSPs). The plan stage failed, Error 19252: with the select
+`{0, status[79]}` the selector's MPAL input was removed, leaving `pll_vid_alt2`'s output unused. The PLL is now
+built only with `N64_DE25_MPAL`; its qsf macro and site lines are commented until T20. The IP files, `vid_alt2_mhz`
+and the 4-input selector stay, so lint (U) holds. `n64_elab` arm `p1-mpal` elaborates the T20 form. Fit 2's latch
+table has 31 entries, all `errorCode` (upstream's set/reset latches); none for `color_1_A`.
