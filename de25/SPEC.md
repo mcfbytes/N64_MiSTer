@@ -76,7 +76,7 @@ built or run. This file is the work order for the port.
   so a side-by-side run against the published `N64_20260726.rbf` on a DE10 compares like with like.
 - **T20 follows immediately**: one merge of `origin/main`, one rebuild, and that build is the first tagged
   pre-release. None of the four commits touches a file the DE25 port replaces, except `N64.sv`.
-- **Why MPAL cannot wait for a third PLL.** With a3139ec, a `boot2.rom` on the card is harmful: stock Main sends
+- **Why MPAL's T20 cannot wait** (the third PLL is built, §3.4). With a3139ec, a `boot2.rom` on the card is harmful: stock Main sends
   it at index `0x80` (MAIN:user_io.cpp:1613-1617), and the a3139ec core stores index `0x80` over the NTSC PIF
   slot, because it decodes only `ioctl_index[6]` (`N64.sv:544`). c386c40 fixes the decode. Until T20, the host
   Main must not send index `0x80` to this core (H8 in §4.5).
@@ -464,7 +464,7 @@ string in block memory (about 4, §5.1) that is about 200-240 of 358.
 
 ## 3. Clocks
 
-### 3.1 Core PLL: exact, from 50 MHz, no cascade
+### 3.1 Core PLL: exact, from 50 MHz, and the cascade's upstream
 
 `python3 -I de25/tools/pll-search.py 62.5 93.75 125 62.5@11500ps` (run by the lead with `@8000ps`; the phase
 does not change the counters):
@@ -492,85 +492,97 @@ e.g. M 60, N 1, C 48 32 24 48, VCO 3000 MHz
   `clk_1x` toggle in `clk_2x` with no synchroniser, and `N64.sdc` cuts only the video clock.
 - Site `IOPLL_X63_Y0_N91`. Wrapper `de25/rtl/pll.sv`: the DE10 module's name and ports around `de25_pll_core`,
   with the `por` counter (PSX:de25/rtl/pll.sv:37-56 (r)), reference `CLK_50M`.
-- **The core PLL does not use the cascade.** Its clocks are already exact. §3.3 says what the free cascade
-  could do for VCLK, and why that is only a trial.
+- **The core PLL takes no cascade for its own clocks**, which are exact. It is the upstream of the NTSC video PLL
+  (§3.2): generated with `gui_enable_upstream_out_clk`, `outclk_1` (`clk_93`) also the NTSC PLL's reference.
+  Its counters, site and phase are unchanged by that.
 - Route A (2026-12-18): `CLK_50M` is BF23's `clk50`, which no Si5332 trim reaches. Counters, site and ppm are
   unchanged (both board pins are 50 MHz from one Si5332 VCO).
 
-### 3.2 Video clock (VCLK): two fixed PLLs and the selector
+### 3.2 Video clock (VCLK): a cascade for NTSC, two fixed PLLs, one selector
 
 VCLK clocks VI scan-out and the AI DAC timer (`rtl/AI.vhd:262-290` (r)), so its error is the error of the field
 rate and of the audio pitch. The DE10 retunes one fractional PLL (`N64.sv:223-282`). The DE25 has no retune and
 no fractional PLL (FW:docs/DE25_PLL.md:42-44).
 
-Targets are the console's true values, which upstream adopted in eb5554a.
+**Owner's decision (2026-12-18, §8 item 2):** VCLK as accurate as route A allows, with extra PLLs if they help, and
+never less accurate than the DE10. Built: NTSC cascaded from the core PLL, and a third PLL for MPAL.
 
-| Rate | Target (MHz) | File and value | Counters (one set) | Error vs target | Error vs a3139ec's DE10 value |
-|---|---|---|---|---|---|
-| NTSC | 48.6818182 (1071/22) | `de25/vid_mhz` `48.684211` | M 37, N 1, C 38, VCO 1850 | **+49.14 ppm** | +86.5 ppm vs 48.68 |
-| PAL | 49.65653 | `de25/vid_alt_mhz` `49.655172` | M 288, N 5, C 58, VCO 2880 | **-27.34 ppm** | +104.2 ppm vs 49.65 |
+Targets are the console's true values, which upstream adopted in eb5554a. All ppm figures are `pll-search.py`
+output (log: `/mnt/source/n64-pll-out/pll-search.log`); the DE10 columns are arithmetic from its fractional words.
 
-- All ppm figures are `pll-search.py` output, re-run by the lead, except the last column (arithmetic).
-- For scale: a3139ec's own DE10 values are -37 ppm (NTSC) and -131 ppm (PAL) from the console's (r).
-- **Why 48.684211 and not 48.679245 (-52.85 ppm).** Equal size of error against the console. 48.679245 exists
-  only as M 258, N 5, C 53, with a 10 MHz phase detector, the bottom of the allowed range
-  (FW:docs/DE25_PLL.md:52-53). N = 1 is the safer loop.
-- **PAL has no N = 1 choice at this accuracy.** 49.655172 needs N = 5. No PLL with a 10 MHz phase detector has
-  run on the board (PSX's are 12.5 and 16.7 MHz, FW:docs/DE25_PLL.md:203-204). Fallback if `ipgen` refuses it or
-  it does not lock: `49.659864` (M 146, N 3, C 49, +67.14 ppm).
-- **VCLK is the core's own clock**, not the HDMI pixel clock: it sets N64's field rate and audio pitch, as on
-  the DE10. On route A it stays on BF23 (`PLL_REFCLK` is `clk_br`). Route A's pixel path (`pll_pix` on V16,
-  the Si5332 trim, `vsync_adjust=2`) is after the scaler and may not clock it (FW:docs/DE25-VIDEO-INTERFACE.md
-  section 9).
-- **Against the DE10 (owner's rule: never less accurate).** a3139ec's DE10 makes 48.680000 and 49.650000 MHz
-  (`rtl/pll2`, M 8 C 9, fractional words at `N64.sv:154`; a3139ec:272): -37.35 and -131.47 ppm from the
-  console. PAL here is closer. **NTSC here is 11.8 ppm further off** (+49.14), and no Integer-N PLL from 50 MHz
-  is within 37 ppm (`pll-search.py`: +49.14, -52.85, -93.87). Only a cascade is (§3.3, T26). Owner's decision,
-  §8 item 2.
-- **Structure**: PSX's `de25/rtl/pll2.sv` pattern (PSX:de25/rtl/pll2.sv:86-109 (r)).
-  - `pll_vid` at `IOPLL_X106_Y2_N346`, `pll_vid_alt` at `IOPLL_X121_Y31_N846`, both HVIO sites, both on
-    `PLL_REFCLK`/`PLL_REFRST`, never on `CLK_50M` (FW:docs/DE25_PLL.md:121-133).
-  - `de25_clkmux` selects with `status[79]` (`N64.sv:256, 785`). Its enable is a 2-flop register on `CLK_50M`,
-    so stage 2 sees no edge before the release.
-  - The selector stops the clock low for a moment at a switch (FW:docs/DE25_PLL.md:252). A region change
-    in the middle of a game is UNMEASURED; the DE10's retune also disturbs the clock.
+| Rate | Target (MHz) | File and value | Counters | DE25 error | DE10 a3139ec | DE10 after T20 (eb5554a) |
+|---|---|---|---|---|---|---|
+| NTSC | 48.6818182 (1071/22) | `de25/vid_casc` `1 229 7 63` | `clk_93` 93.75 / N 7 x M 229, VCO 3066.96, / C 63 | **+3.18 ppm** (48.681973) | 48.680000, -37.35 ppm | -0.0000 ppm |
+| PAL | 49.65653 | `de25/vid_alt_mhz` `49.655172` | M 288, N 5, C 58, VCO 2880 | **-27.34 ppm** | 49.650000, -131.50 ppm | +0.0000 ppm |
+| MPAL | 48.6283217 (c386c40) | `de25/vid_alt2_mhz` `48.627451` | M 248, N 5, C 51, VCO 2480 | **-17.91 ppm** | none (no MPAL) | -0.0000 ppm |
+
+- **Against the DE10 the port is built from (a3139ec)**, every rate is closer: NTSC 11.8 times, PAL 4.8 times,
+  and MPAL exists where a3139ec has none. **Against the DE10 after T20** (32-bit fractional words, under 0.001 ppm)
+  every rate is further off, by 3 to 27 ppm. No route-A layout reaches sub-ppm for all three: that needs three
+  cascades, and the board has one (§3.3). This is the one remaining exception to the owner's rule; it is inside a
+  crystal's own tolerance (about ±50 ppm, FW:docs/DE25_PLL.md:211-216). 27 ppm is 0.1 s an hour.
+- **NTSC: a cascade from the core PLL** (FW 7c9ca80, FW:docs/DE25_PLL.md 2.5). `de25_pll_core` is generated as an
+  upstream (`gui_enable_upstream_out_clk`) and `de25_pll_vid` takes its `outclk_1`, `clk_93`, as reference, with
+  `permit_cal` on the core PLL's `locked` and the core IOPLL's own reset (`por`), the order PSX's `core_up`
+  cascade runs in on the board. The core PLL's counters, site, phase and outputs are unchanged. 93.75 MHz is the
+  best of the three core clocks as a reference: 62.5 and 125 MHz give the same +3.18 ppm with a 10.42 MHz phase
+  detector, 93.75 MHz with 13.39 MHz. The reference is BF23 through the core PLL, so no Si5332 trim reaches it.
+- **PAL and MPAL** are fixed IOPLLs at HVIO sites on `PLL_REFCLK`/`PLL_REFRST` (BF23, never trimmed; never
+  `CLK_50M`, FW:docs/DE25_PLL.md:121-133). Both use a 10 MHz phase detector (N 5), as `pll_pix` (297/5/20) does
+  on the board. PAL's fallback if ipgen refuses it or it does not lock: `49.659864` (M 146, N 3, +67.14 ppm);
+  MPAL's: `48.632812` (+92.35 ppm).
+- **VCLK is the core's own clock**, not the HDMI pixel clock: it sets N64's field rate and audio pitch, as on the
+  DE10. Route A's pixel path (`pll_pix` on V16, the Si5332 trim, `vsync_adjust=2`) is after the scaler and may
+  not clock it (FW:docs/DE25-VIDEO-INTERFACE.md section 9).
+- **Switching** (`de25/rtl/pll2.sv`): all three PLLs run all the time and `de25_clkmux4`, Altera's clock-control
+  block with four inputs and glitch-free switchover, selects one. Inputs 0, 1, 2 are NTSC, PAL, MPAL; input 3 is
+  tied low and never selected (select 3 maps to NTSC, as the DE10's `cfg_block` default does), since a
+  glitch-free switch away from a stopped clock never completes. The select may come from any clock domain; the
+  output stops low between two rates, so no runt pulse reaches the core. Its enable is a 2-flop register on
+  `CLK_50M`, so stage 2 sees no edge before the release.
+- **Against the DE10's switching.** The DE10 rewrites its PLL (`cfg_block`: M, C and K through `pll_cfg_small`) on
+  every change of region; VCLK is disturbed while the PLL relocks. The DE25 switches between running clocks: a
+  stop of a few cycles, never a short pulse. Same trigger, same three rates; a region change in the middle of a
+  game is UNMEASURED on both (FW:docs/DE25_PLL.md caveat 11).
+- **The select today**: `pll2_region` is `{1'b0, status[79]}`, the bit a3139ec's `cfg_block` reads, so MPAL is
+  built but not selectable until T20 makes it `status[80:79]` (c386c40's `region`).
 - The DE10's `pll2`, `pll_cfg_small` and `cfg_block` (`N64.sv:223-282`) go under `` `ifndef MISTER_DE25 ``.
-- **Every `locked` (core, NTSC, PAL) reaches the error overlay.** An unlocked IOPLL still makes a clock, and
+- **Every `locked` (core, NTSC, PAL, MPAL) reaches the error overlay.** An unlocked IOPLL still makes a clock, and
   the shell has no lock status word (FW:docs/DE25_PLL.md:241-243).
   - `status_in` is no carrier. `status_set` is tied to 0 (`N64.sv:489`), so it never reaches the host, and it
     is the saved option word (`N64.sv:431`), so lock bits there would overwrite user settings.
-  - PSX leaves `pll2_locked` unconnected (PSX:PSX.sv:91-100). There is no recipe to copy.
-  - Carrier: error-overlay bit 31, set while any of the three is not locked (§5.6, T25). B1 reads it from a
+  - Carrier: error-overlay bit 31, set while any of the four is not locked (§5.6, T25). B1 reads it from a
     screenshot with "Error Overlay" on.
 
-### 3.3 Why not closer
+### 3.3 The alternatives, and why this one
 
-| Option | Result | Verdict |
+| Option | NTSC / PAL / MPAL (ppm) | Verdict |
 |---|---|---|
-| NTSC VCLK cascaded from `pll_pix` | **Refused on route A** (no core clock from `pll_pix`); replaced by the next row. Was: 0.00 ppm with `121 119 1 60`: 2970 / 121 x 119 / 60 = 48.681818 (arithmetic) | Possible only with the video PLL at the IO96B site `IOPLL_X63_Y0_N91` and the 4-output core PLL moved to an HVIO site. N64's core clocks are exact from 50 MHz and do not need that site. The obstacle is the move: an HVIO PLL runs on `PLL_REFCLK` and must gate every output until `CLK_50M` runs (FW:docs/DE25_PLL.md:116-133), which is 4 gates where gates are scarce (Error 175001, FW:docs/DE25_PLL.md:86-88), and `SDRAM_CLK` from an HVIO site is untried. Untried, probably blocked by gate resources. Optional trial fit T26 after T14; until it passes, +49 ppm |
-| NTSC VCLK cascaded from `pll_up` on BF23 (route A) | 0.00 ppm: `pll-search.py --up 48.6818182` gives `63 1 20 17 1 55` (`pll_up` 50 x 63 = 3150 MHz / 20 = 157.5 MHz; x 17 = 2677.5 / 55 = 48.681818). Both ends need IO96B sites: with the LPDDR4B on `IOPLL_X63_Y0_N84` they are `N0` and `N91`, so the 4-output core PLL leaves `N91` for an HVIO site (the old row's gate problem, unchanged), and the framework generates a cascade only for `de25_pll_core`, not for `de25_pll_vid`. T26 |
-| PAL VCLK cascaded as well | -0.74 ppm (r) | No: both ends of a cascade need an IO96B site, and with DDRAM2 there is one cascade per project (FW:docs/DE25_PLL.md:172-174). PAL stays at -27 ppm |
-| NTSC and PAL from one VCO | -15/-37 ppm at best, cascaded only (r) | Worse than the two rows above |
-| Core clocks and VCLK from one VCO | -1452 ppm at best (r) | No |
+| **Chosen: NTSC cascaded from the core PLL's `clk_93`, PAL and MPAL on HVIO PLLs** | +3.18 / -27.34 / -17.91 | 9 of 11 PLLs. The core PLL keeps its site, counters and SDRAM phase. Needs the framework feature of FW 7c9ca80 |
+| One PLL each from 50 MHz, no cascade | +49.14 / -27.34 / -17.91 | NTSC less accurate than a3139ec's -37.35: refused by the rule. It is the fallback if the cascade fails ipgen or the fit (`de25/vid_mhz` `48.684211`, `pll_vid` at `IOPLL_X63_Y0_N0` on `PLL_REFCLK`) |
+| NTSC cascaded from `pll_up` on BF23 (the old T26: `63 1 20 17 1 55`), PAL from the same downstream, MPAL on HVIO | 0.00 / -21.66 / -17.91 | Not built. `pll_up` and its downstream need both free IO96B sites (`N0`, `N91`; the LPDDR4B holds `N84`), so the 4-output core PLL moves to an HVIO site on `PLL_REFCLK` with 3 gated clocks. Bank 6F reaches one clock gate (Error 175001, FW:docs/DE25_PLL.md:121-123); `SDRAM_CLK` from an HVIO site is untried, and T15's phase sweep would start again. PAL then has to be a second output of the NTSC downstream (`289 5 10 189 22 51 50`), as every HVIO site is taken. Costs fit and the measured SDRAM clock for 3 ppm |
+| The same, without the third PLL | 0.00 / -27.34 / +1100 | MPAL less accurate than T20's DE10 by 1100 ppm, and the same move of the core PLL |
+| The core PLL as upstream, with the cascade made exact | not possible | An exact NTSC from 62.5, 93.75 or 125 MHz needs M = 1071 or more (limit 320); a fifth output for a dedicated reference fails at `N91` (four outputs, Error 175006) |
+| PAL or MPAL on the cascade instead of NTSC | NTSC +49.14 | NTSC is the rate that broke the rule; the cascade's gain is largest there |
+| NTSC and PAL, or NTSC and MPAL, from one VCO | -80/-487 at best (reference 62.5 MHz) | No: MPAL/NTSC is exactly 909/910 |
+| A second cascade | | No: one per project, and the IP refuses a PLL that is both ends |
 | One fixed clock with a fractional clock enable in VI and AI | sub-ppm for all regions | Changes core RTL and the clock structure; rejected for a port that must track the DE10 text |
 
-About ±50 ppm is the class of the oscillator itself (FW:docs/DE25_PLL.md:211-216). 49 ppm is 0.18 s an hour.
+The `pll_pix` cascade (old T26 first form) is refused on route A: no core clock from `pll_pix`.
 
 ### 3.4 MPAL (after T20)
 
 - MPAL keeps NTSC geometry and differs only in VCLK, 48.6283217 MHz (c386c40).
-- **Decision: MPAL selects the NTSC PLL.** `de25_clkmux` select is `region == 2'b01`. MPAL then runs
-  **+1149 ppm** fast (48.684211 against 48.6283217; arithmetic), 0.115 % in field rate and pitch. The README says so.
-  After T20 the DE10 retunes to MPAL's own rate, so this is less accurate than the DE10: owner's decision (§8 item 2).
-- A third rate needs a third PLL (`48.627451`, -17.91 ppm, at `IOPLL_X1_Y3_N346`, a site with a trial fit only,
-  FW:docs/DE25_PLL.md:75) and a selector the framework does not generate (FW:docs/DE25_PLL.md:148). That is a
-  framework feature request, not part of this port.
+- **Decision (2026-12-18): a third PLL**, `de25_pll_vid_alt2` at 48.627451 MHz (-17.91 ppm), at
+  `IOPLL_X106_Y2_N346`, the HVIO site the NTSC PLL left, and input 2 of `de25_clkmux4`. It replaces the earlier
+  plan of running MPAL on the NTSC PLL (+1100 ppm).
+- Until T20 the select cannot reach it (§3.2, "The select today"). T20 changes only `pll2_region`.
 
 ### 3.5 What is dropped
 
 - Run-time retune of VCLK: replaced by the two fixed PLLs. Nothing else in the core retunes
   (`N64.sv:252-282` is the only `pll_cfg` use). There is no fast-forward clock to lose.
-- An exact MPAL clock (§3.4).
+- Nothing of VCLK: MPAL has its own PLL since 2026-12-18 (§3.4).
 - Board-wide, not N64-specific: no direct video; `direct_video` stays wired and reads 0. Before route A the
   output was fixed 1080p60 at 60.000 Hz. Route A makes `pll_pix` follow the host's video mode
   (`vsync_adjust=1`) and, with `vsync_adjust=2`, trims V16 so the output frame follows the core's
@@ -582,7 +594,7 @@ About ±50 ppm is the class of the oscillator itself (FW:docs/DE25_PLL.md:211-21
 `N64_DE25.sdc`, modelled on PSX:PSX_DE25.sdc:9-20:
 
 - core PLL clocks asynchronous to both video clocks;
-- the two video clocks logically exclusive;
+- the three video clocks logically exclusive (NTSC is derived from `clk_93` through the cascade, and still cut);
 - a false path into `sdram_init_sr[0]`;
 - nothing between `clk_1x`, `clk_93` and `clk_2x`: they stay related, as on the DE10 (`N64.sdc` has no such cut);
 - the datacache relay's two named constraints (§5.4), and nothing else between `clk_93` and `clk_2x`.
@@ -920,12 +932,17 @@ able to elaborate `n64top` (T07b checks, after T05).
   | `pll_ddr` | `IOPLL_X1_Y3_N346` (HVIO) | BF23 (`clk_br`) |
   | `pll_audio` | `IOPLL_X121_Y6_N846` (HVIO) | BF23 (`clk_br`, with the LPDDR4B) |
   | LPDDR4B controller | `IOPLL_X63_Y0_N84` (the fitter's only choice) | its own |
-  | core `pll` | `IOPLL_X63_Y0_N91` | BF23 (`CLK_50M`) |
-  | `pll2|pll_vid` | `IOPLL_X106_Y2_N346` | BF23 (`PLL_REFCLK`) |
-  | `pll2|pll_vid_alt` | `IOPLL_X121_Y31_N846` | BF23 (`PLL_REFCLK`) |
+  | core `pll` (the cascade's upstream) | `IOPLL_X63_Y0_N91` (IO96B) | BF23 (`CLK_50M`) |
+  | `pll2|pll_vid`, NTSC (the downstream) | `IOPLL_X63_Y0_N0` (IO96B) | `clk_93`, the core `pll`'s `outclk_1` |
+  | `pll2|pll_vid_alt`, PAL | `IOPLL_X121_Y31_N846` (HVIO, 6H) | BF23 (`PLL_REFCLK`) |
+  | `pll2|pll_vid_alt2`, MPAL | `IOPLL_X106_Y2_N346` (HVIO, 6F) | BF23 (`PLL_REFCLK`) |
 
-  PSX's route-A layout without `pll_up` (FW 89fc960 docs/DE25_PLL.md section 1.1), 8 of 11 PLLs;
-  `IOPLL_X63_Y0_N0` is free. Before route A, `pll_ddr` was at `IOPLL_X106_Y53_N346` and `pll_pix` at `N0`.
+  9 of 11 PLLs (2026-12-18, §3.2), counting the HPS's EMIF at `IOPLL_X63_Y53_N84`: every bank-2A IO96B site and
+  every HVIO site, PSX's route-A count. The cascade's two ends are IO96B sites, as a cascade needs
+  (FW:docs/DE25_PLL.md 2.4); `pll_up`'s usual site `N0` holds the NTSC PLL. Free: `IOPLL_X63_Y53_N0` (bank 3A,
+  never ours) and the eleventh, which no fit here has shown. One clock-control block more than before: none.
+  `de25_clkmux4` replaces `de25_clkmux` as the video clock's gate; its three inputs come from `N0`, 6H and 6F.
+  Before route A, `pll_ddr` was at `IOPLL_X106_Y53_N346` and `pll_pix` at `N0`.
 - Root `.gitignore` gains `/gen/ /dni/ /qdb/ /tmp-clearbox/ /.quartus-run/` **before the first build**. NES
   committed those by accident (recon: 94 tracked files under `tmp-clearbox`).
 - Every build must report HPS IO hash `DF9589F2…` at `0x6A374` (FW:docs/DE25.md:446-448). Any other value stops
@@ -971,7 +988,7 @@ Wave 2:                   T05 (after T04)   T07b (after T04, T05, T06)   T11 (af
                           T12 (after T03, T08, T10)   T18 (after T10)   T25 (after T08, T10, G1)
 Wave 3:                   T13[Q] (after T03-T12, T11b, T18, T25; benches passing; not G0)   T15[Q][B] (after T09)
 Wave 4:                   T14[Q]   T16[Q][B] (after T13, T15, the G0 decision, host H0-H3, H5, H6, H10)
-Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]   T23   T24[B]   T26[Q] (optional)
+Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]   T23   T24[B]   (T26 is in the tree, built with T13b)
 ```
 
 - G0 is not on the path to the first fit. It is on the path to the first board run of a game build (T16).
@@ -1189,10 +1206,10 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
 - Depends: T16; the host Main meeting H4.
 
 **T20. Upstream sync.** Tier S, reviewed by O. [Q: one DE25 build, one DE10 Quartus 17 build]
-- Do: merge `origin/main` into `de25-n64-de10base` and into `de25-n64`; `de25_clkmux` select becomes
-  `region == 2'b01` (§3.4); re-run T04's site script, the T05, T09-T11b and T25 benches and both rule scripts.
+- Do: merge `origin/main` into `de25-n64-de10base` and into `de25-n64`; `pll2_region` becomes `status[80:79]`
+  (§3.2, the MPAL PLL is already built); re-run T04's site script, the T05, T09-T11b and T25 benches and both rule scripts.
 - Accept: benches pass; the DE25 build meets timing; the DE10 revision of `de25-n64` compiles and meets
-  timing with every shared VHDL edit in it (§5.6); README states MPAL's +1149 ppm.
+  timing with every shared VHDL edit in it (§5.6); README states the three rates' ppm (§3.2).
 - Depends: T16.
 
 **T21. Conditional mitigations.** Tier O. [Q] [B]
@@ -1209,7 +1226,7 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
 
 **T23. README and release.** Tier S.
 - Do: a DE25 section in PSX's form: build, files, clocks with ppm, memory placement, the measured DDR
-  latency (mean, p99, P4), the three DE25 error bits, what is missing (cheats, SNAC, MPAL clock, direct
+  latency (mean, p99, P4), the three DE25 error bits, what is missing (cheats, SNAC, direct
   video), board runs. It states that "Fast RAM access" widens the CPU-visible gap to the DE10 (§2.1), and
   that parity with the DE10 is statistical (§2.5).
 - Depends: T16, T20.
@@ -1227,15 +1244,18 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
   text's on G1's stimulus and bits 29-31 stay 0; `n64_vhdl_rules.sh` passes.
 - Depends: T08, T10; G1's bench for the stimulus.
 
-**T26. Exact NTSC VCLK by cascade (owner's decision, §8 item 2).** Tier O. [Q: trial fits]
-- Route A refuses the `pll_pix` cascade. The upstream is `pll_up` on BF23, `de25/core_up`-style
-  (`63 1 20 17 1 55`, §3.3). Needs first a framework feature: a cascaded `de25_pll_vid`, or `core_up` counters for
-  a PLL other than `de25_pll_core`.
-- Do: as a trial, the core PLL at `IOPLL_X106_Y2_N346` on `PLL_REFCLK` with 4 gated outputs; `pll_up` at
-  `IOPLL_X63_Y0_N0`; the NTSC video PLL at `IOPLL_X63_Y0_N91`, cascaded from it.
-- Accept: a fit with the hash unchanged and timing met, or the error that stops it, recorded in
-  `de25/bench/t26-casc.md`. A board run only with the owner's word; the SDRAM phase must be swept again (T15).
-- Depends: T14. Owner's decision whether to try.
+**T26. NTSC VCLK by cascade, and the MPAL PLL (owner's decision 2026-12-18, §8 item 2).** Tier O. [Q] [B]
+- Done in the tree: FW 7c9ca80 (`de25/vid_casc`, `de25/vid_alt2_mhz`, `de25_clkmux4`), synced; `de25/vid_casc`
+  `1 229 7 63` and `de25/vid_alt2_mhz` `48.627451`; `pll.sv` gives `iopll_rst`, `pll2.sv` the cascade, three
+  PLLs and `de25_clkmux4`; the qsf sites of §5.5; `N64_DE25.sdc` with three exclusive video clocks. Benches pass
+  (`de25/ROUTEA-NOTES.md`, "VCLK after the owner's decision").
+- Accept: ipgen reads "Able to implement PLL with user settings" for `de25_pll_core` (as an upstream),
+  `de25_pll_vid` (93.75 MHz reference), `de25_pll_vid_alt2` and `de25_clkmux4`; the fit places 9 of 11 PLLs at the
+  §5.5 sites with the hash `DF9589F2...` and timing met; `lint-a5` (U) passes. Board: B1's lock bit clear, and VCLK
+  counted against BF23 in each region (NTSC 48.681973, PAL 49.655172, MPAL after T20 48.627451 MHz).
+- If ipgen or the fit refuses the cascade: the no-cascade fallback of §3.3 (`de25/vid_mhz` `48.684211`, NTSC
+  +49.14 ppm), MPAL kept; record the error in `de25/bench/t26-casc.md` and ask the owner.
+- Depends: nothing more; the first DE25 build (T13b) carries it.
 
 ## 7. Risks and the board test plan
 
@@ -1327,10 +1347,12 @@ Test software is named only. Nothing here ships ROM content.
 ## 8. Decisions the owner should confirm
 
 1. First build is a3139ec only; the four upstream commits follow in T20 (§1.2).
-2. VCLK targets the console's true values: NTSC +49.14 ppm, PAL -27.34 ppm; MPAL on the NTSC PLL at +1149 ppm
-   (§3). **NTSC and MPAL are less accurate than the DE10** (-37.35 ppm at a3139ec; MPAL retuned exactly after
-   T20), against the rule that the DE25 never is. Choose: T26 (an exact NTSC clock from `pll_up` on BF23,
-   needs a framework feature and a trial fit), a third PLL for MPAL, or a stated exception.
+2. **Decided 2026-12-18** (owner: as accurate as route A allows, extra PLLs if they help). VCLK targets the
+   console's true values: NTSC +3.18 ppm by a cascade from the core PLL's `clk_93`, PAL -27.34 ppm, MPAL -17.91
+   ppm on a third PLL (§3.2-3.4). Every rate is closer than a3139ec's DE10 (-37.35, -131.50 ppm, no MPAL). The
+   `pll_up` cascade (0.00 ppm NTSC) is not built: it moves the core PLL and its SDRAM clock to an HVIO site, where
+   the clock gates do not fit (§3.3). **Remaining exception, for the owner to confirm:** after T20 the DE10 is
+   under 0.001 ppm on all three, so each DE25 rate is 3 to 27 ppm further off; no route-A layout avoids that.
 3. Cheats are missing in phase 1 and return only if `MISTER_DE25_DDRAM2_CPU` fits (§2.7).
 4. Cart ROM, IPL and 64DD disk stay direct memory copies into HPS memory; OCRAM carries the OSD, the streamed
    downloads and, in phase 2, saves and rumble (§4.3). The direct copies have no fallback: the port cannot

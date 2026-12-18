@@ -18,6 +18,8 @@ Both pins are 50 MHz from one Si5332 VCO, so no N64 frequency changes. A V16 tri
 
 ## SPEC section 3 against route A
 
+Its VCLK bullets (3.2, 3.3 and the accuracy one) are superseded by "VCLK after the owner's decision" at the end.
+
 - **3.1 holds.** The core PLL is exact from 50 MHz, at `IOPLL_X63_Y0_N91`, with no cascade; its reference is now BF23.
 - **3.2 holds in structure.** VCLK is the core's own clock: VI scan-out and the AI DAC timer, so the field rate and the
   pitch. It is not something route A's pixel path provides. The pixel path is the scaler's output side, and its
@@ -96,7 +98,45 @@ These framework checks do not apply to this tree: `tb/offstate.sh` and `tb/stati
 2. `de25/tools/fetch-baseline.sh` (not Quartus), then T13a `de25/tools/build.sh --ipgen-only N64_DE25` in
    `/mnt/source/N64_MiSTer`.
 3. T13b, the first DE25 build: `de25/tools/build.sh --detached N64_DE25`, then `--from reports`. Expect the HPS IO
-   hash `DF9589F2…` at 0x6A374, 8 of 11 PLLs at the SPEC 5.5 sites, `lint-a5` (P, T, U) and `port-check --post`
+   hash `DF9589F2…` at 0x6A374, 9 of 11 PLLs at the SPEC 5.5 sites, `lint-a5` (P, T, U) and `port-check --post`
    passing.
 
 No tester needs a rebuild.
+
+## VCLK after the owner's decision (2026-12-18)
+
+The owner's rule: VCLK as accurate as route A allows, extra PLLs if they help, never less accurate than the DE10.
+Detail and the rejected options: SPEC 3.2-3.4, 5.5, 8 item 2, T26.
+
+| Rate | DE25 now | Before | DE10 a3139ec | DE10 after T20 |
+|---|---|---|---|---|
+| NTSC | 48.681973 MHz, +3.18 ppm (cascade from `clk_93`) | +49.14 | -37.35 | under 0.001 ppm |
+| PAL | 49.655172 MHz, -27.34 ppm | -27.34 | -131.50 | under 0.001 ppm |
+| MPAL | 48.627451 MHz, -17.91 ppm (third PLL) | +1100 on the NTSC PLL | none | under 0.001 ppm |
+
+- **Not both of the owner's two options as named.** The `pll_up` cascade needs both free IO96B sites, which moves
+  the 4-output core PLL and `SDRAM_CLK` to an HVIO site with three gated clocks where bank 6F reaches one gate.
+  The cascade comes from the core PLL instead (FW 7c9ca80, `de25/vid_casc`), so the core PLL keeps its site,
+  counters and SDRAM phase, and the HVIO site the NTSC PLL leaves takes the MPAL PLL.
+- PLLs: 9 of 11. `N91` core (upstream), `N0` NTSC (downstream), `X121_Y31` PAL, `X106_Y2` MPAL, `de25_clkmux4`.
+- **std_logic generics** (found in the SNES port): Quartus Pro maps a Verilog value to a VHDL std_logic generic by
+  position, so `1'b1` reached n64top's `use2Xclock` and `DE25_ERRBITS` as 'X'. Under `MISTER_DE25` both are `3`
+  now ('1'), 79a99f4. No build had run with the bad values.
+
+Checks (logs: `/mnt/source/n64-pll-out/bench/`, framework's `/mnt/source/n64-pll-out/fw/`), all PASS:
+
+| Check | Result |
+|---|---|
+| `n64_filelists`, `n64_vhdl_rules`, `n64_copies`, `n64_ram_sites.py` | PASS |
+| `n64_de10_same` (base `de25-n64-de10base`) | PASS, 223 checks, 69 allowlisted deltas (also after 79a99f4) |
+| `n64_elab` (p1, p1-ddr1, p2, p1-noapost), `n64_elab10`, `n64_ghdl_top` | PASS |
+| `n64_split`, `n64_apost`, `n64_errbits`, `n64_floor`, `n64_sdram`, `n64_ioctl`, `n64_fio`, `n64_small` | PASS |
+| `n64_dcache`, `n64_ram` | PASS; `n64_ram` 837,227 compares, 0 errors |
+| FW `static.sh` (9276 here; 10956 in the framework), `parity.sh`, `de10_same.sh` (framework, 404 checks) | PASS |
+| `port-check.py --pre N64_DE25`, `lint-a5.sh --strict --allow-missing` | PASS; lint (U)'s three new errors fire on planted faults |
+| `make-ip.sh` dry run with a logging `ip-deploy` stand-in | the parameters below; 8 refusal cases refused |
+
+What ipgen will be asked (dry run): `de25_pll_core` 62.5 93.75 125 62.5@11500ps with `gui_enable_upstream_out_clk`;
+`de25_pll_vid` on 93.75 MHz, M 229 N 7 C 63, `gui_enable_permit_cal`; `de25_pll_vid_alt` 49.655172;
+`de25_pll_vid_alt2` 48.627451; `de25_clkmux4` NUM_CLOCKS 4, glitch-free. The DE10 compile owed above (item 1) is
+unchanged by this work: no DE10 text moved.
