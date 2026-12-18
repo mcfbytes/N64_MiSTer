@@ -18,29 +18,38 @@
 
 `default_nettype none
 
-// N64.sv's `pll2` under MISTER_DE25: clk_vid from de25_pll_vid (NTSC) or de25_pll_vid_alt (PAL) by a selector,
-// both fixed IOPLLs at HVIO sites on PLL_REFCLK, BF23 on route A (rates and ppm: de25/SPEC.md 3.2, MPAL 3.4).
+// N64.sv's `pll2` under MISTER_DE25: clk_vid at the region's rate (de25/SPEC.md 3.2-3.4). NTSC is de25_pll_vid,
+// cascaded from the core pll's clk_93 (de25/vid_casc); PAL and MPAL are fixed IOPLLs at HVIO sites on PLL_REFCLK.
 
 module pll2
 (
-	input  wire refclk,    // PLL_REFCLK: BF23 (clk_br), never trimmed
-	input  wire rst,       // PLL_REFRST
-	input  wire clk_fab,   // CLK_50M: its first edges are the fabric's release
-	input  wire pal,       // 1 selects the PAL PLL (any clock domain)
-	output wire outclk_0,
-	output wire locked_ntsc,
-	output wire locked_pal
+	input  wire       refclk,      // PLL_REFCLK: BF23 (clk_br), never trimmed
+	input  wire       rst,         // PLL_REFRST
+	input  wire       clk_fab,     // CLK_50M: its first edges are the fabric's release
+	input  wire       casc_ref,    // clk_93, the core pll's outclk_1: the NTSC PLL's reference
+	input  wire       casc_rst,    // the core IOPLL's own reset (pll's iopll_rst)
+	input  wire       casc_permit, // the core pll's locked: the NTSC PLL calibrates after it
+	input  wire [1:0] region,      // 0 NTSC, 1 PAL, 2 MPAL, 3 NTSC (as the DE10's cfg_block); any clock domain
+	output wire       outclk_0,
+	output wire       locked_ntsc,
+	output wire       locked_pal,
+	output wire       locked_mpal
 );
 
-wire clk_ntsc, clk_pal;
-de25_pll_vid     pll_vid    (.refclk(refclk), .rst(rst), .outclk_0(clk_ntsc), .locked(locked_ntsc));
-de25_pll_vid_alt pll_vid_alt(.refclk(refclk), .rst(rst), .outclk_0(clk_pal),  .locked(locked_pal));
+wire clk_ntsc, clk_pal, clk_mpal;
+de25_pll_vid      pll_vid     (.refclk(casc_ref), .rst(casc_rst), .permit_cal(casc_permit), .outclk_0(clk_ntsc),
+                               .locked(locked_ntsc));
+de25_pll_vid_alt  pll_vid_alt (.refclk(refclk), .rst(rst), .outclk_0(clk_pal),  .locked(locked_pal));
+de25_pll_vid_alt2 pll_vid_alt2(.refclk(refclk), .rst(rst), .outclk_0(clk_mpal), .locked(locked_mpal));
 
 // Stage 2 has no clock edge before the release: the selector's enable opens on CLK_50M's second edge.
 reg [1:0] rel = 2'b00;
 always @(posedge clk_fab) rel <= {rel[0], 1'b1};
 
-de25_clkmux sel_vid(.inclk0x(clk_ntsc), .inclk1x(clk_pal), .clkselect(pal), .ena(rel[1]), .outclk(outclk_0));
+// Input 3 is tied low and never selected: a glitch-free switch away from a stopped clock never completes.
+wire [1:0] sel = (region == 2'b11) ? 2'b00 : region;
+de25_clkmux4 sel_vid(.inclk0x(clk_ntsc), .inclk1x(clk_pal), .inclk2x(clk_mpal), .inclk3x(1'b0), .clkselect(sel),
+	.ena(rel[1]), .outclk(outclk_0));
 
 endmodule
 

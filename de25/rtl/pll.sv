@@ -20,6 +20,7 @@
 
 // N64.sv's `pll` under MISTER_DE25: de25_pll_core (de25/core_mhz) gives clk_1x, clk_93, clk_2x and the SDRAM clock.
 // refclk is CLK_50M, with no edge before the release: `por` holds the IOPLL in reset until 15 cycles after it.
+// It is also the upstream of pll2's NTSC PLL (de25/vid_casc), which takes clk_93 and this IOPLL's reset.
 
 module pll
 (
@@ -29,13 +30,15 @@ module pll
 	output wire outclk_1,
 	output wire outclk_2,
 	output wire outclk_3,
-	output wire locked
+	output wire locked,
+	output wire iopll_rst   // de25_pll_core's reset, for pll2's cascaded NTSC PLL
 );
 
 reg [3:0] por = 4'hF;
 always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
 
-de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
+assign iopll_rst = rst | (por != 4'd0);
+de25_pll_core pll_core(.refclk(refclk), .rst(iopll_rst), .outclk_0(outclk_0), .outclk_1(outclk_1),
 	.outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
 
 endmodule

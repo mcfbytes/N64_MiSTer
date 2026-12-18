@@ -137,14 +137,18 @@ t += """module de25_pll_core(input wire refclk, input wire rst, output wire outc
 assign outclk_0 = refclk; assign outclk_1 = refclk; assign outclk_2 = refclk; assign outclk_3 = refclk;
 assign locked = 1'b1;
 endmodule
-module de25_pll_vid(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
-assign outclk_0 = refclk; assign locked = 1'b1;
+module de25_pll_vid(input wire refclk, input wire rst, input wire permit_cal, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk; assign locked = permit_cal & ~rst;
 endmodule
 module de25_pll_vid_alt(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
 assign outclk_0 = refclk; assign locked = 1'b1;
 endmodule
-module de25_clkmux(input wire inclk0x, input wire inclk1x, input wire clkselect, input wire ena, output wire outclk);
-assign outclk = ena ? (clkselect ? inclk1x : inclk0x) : 1'b0;
+module de25_pll_vid_alt2(input wire refclk, input wire rst, output wire outclk_0, output wire locked);
+assign outclk_0 = refclk; assign locked = 1'b1;
+endmodule
+module de25_clkmux4(input wire inclk0x, input wire inclk1x, input wire inclk2x, input wire inclk3x,
+	input wire [1:0] clkselect, input wire ena, output wire outclk);
+assign outclk = ena ? (clkselect[1] ? (clkselect[0] ? inclk3x : inclk2x) : (clkselect[0] ? inclk1x : inclk0x)) : 1'b0;
 endmodule
 `default_nettype wire
 """

@@ -83,16 +83,17 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 set_global_assignment -name SDC_FILE de25/de25.sdc
 # the shell's clock gate (a qip may not list it)
 set_global_assignment -name IP_FILE de25/ip/de25_clkgate.ip
-# the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A: route A (SPEC 5.5, de25/ROUTEA-NOTES.md),
-# PSX's route-A layout less pll_up, 8 of 11 PLLs. Only pll_pix is on V16; every other reference is BF23.
+# the IOPLLs (de25/ip/make-ip.sh), each placed by hand outside bank 3A: route A (SPEC 5.5), 9 of 11 PLLs, every
+# bank-2A IO96B and HVIO site. Only pll_pix is on V16; every other reference is BF23 (NTSC's through clk_93).
 set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
+# clk_vid: NTSC cascaded from the core pll (de25/vid_casc), PAL and MPAL (vid_alt*_mhz), a 4-input selector
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid.ip
-# clk_vid at PAL (de25/vid_alt_mhz) and the selector between the two rates (de25/rtl/pll2.sv)
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid_alt.ip
-set_global_assignment -name IP_FILE de25/ip/de25_clkmux.ip
+set_global_assignment -name IP_FILE de25/ip/de25_pll_vid_alt2.ip
+set_global_assignment -name IP_FILE de25/ip/de25_clkmux4.ip
 # pll_pix at V16's own HVIO site, on the ungated pad; pll_ddr and pll_audio at HVIO sites on clk_br (BF23)
 set_location_assignment IOPLL_X106_Y53_N346 -to "sys_top|pll_pix|de25_pll_pix|tennm_ph2_iopll"
 set_location_assignment IOPLL_X1_Y3_N346    -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"
@@ -100,10 +101,13 @@ set_location_assignment IOPLL_X121_Y6_N846  -to "sys_top|pll_audio|de25_pll_audi
 # DDRAM2: the LPDDR4B controller takes IOPLL_X63_Y0_N84, its only fit
 set_global_assignment -name IP_FILE de25/ip/de25_emif_b.ip
 set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_lp4b_pins.tcl
+# the cascade (de25/vid_casc): the core pll the upstream at N91, the NTSC PLL the downstream at N0 (both IO96B)
 set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_pll_core|tennm_ph2_iopll"
-set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid|de25_pll_vid|tennm_ph2_iopll"
+set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|emu|pll2|pll_vid|de25_pll_vid|tennm_ph2_iopll"
 # the PAL PLL at a free HVIO site in bank 6H: unassigned, the fitter took bank 3A (the HPS IO hash changes)
 set_location_assignment IOPLL_X121_Y31_N846 -to "sys_top|emu|pll2|pll_vid_alt|de25_pll_vid_alt|tennm_ph2_iopll"
+# the MPAL PLL at the HVIO site the NTSC PLL left (bank 6F)
+set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid_alt2|de25_pll_vid_alt2|tennm_ph2_iopll"
 # Quartus Prime Pro reads .v as Verilog-2001 (16959); SystemVerilog-2005 parsing gives the Standard edition's leniency back
 set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
 set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008

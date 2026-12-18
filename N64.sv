@@ -61,8 +61,9 @@ wire pll_locked;
 
 `ifdef MISTER_DE25
 wire clk_sdram;  // pll's phase-shifted output; rtl/sdram.sv's de25_sdram_clk drives SDRAM_CLK from it
-wire pll2_locked_ntsc, pll2_locked_pal;
-wire pll2_pal;  // status[79], assigned below its declaration
+wire pll2_locked_ntsc, pll2_locked_pal, pll2_locked_mpal;
+wire pll_iopll_rst;   // the core IOPLL's reset: pll2's NTSC PLL is cascaded from clk_93
+wire [1:0] pll2_region;  // status's region, assigned below its declaration
 
 pll pll
 (
@@ -72,7 +73,8 @@ pll pll
 	.outclk_1(clk_93),
 	.outclk_2(clk_2x),
 	.outclk_3(clk_sdram),
-	.locked(pll_locked)
+	.locked(pll_locked),
+	.iopll_rst(pll_iopll_rst)
 );
 
 pll2 pll2
@@ -80,15 +82,20 @@ pll2 pll2
 	.refclk(PLL_REFCLK),
 	.rst(PLL_REFRST),
 	.clk_fab(CLK_50M),
-	.pal(pll2_pal),
+	.casc_ref(clk_93),
+	.casc_rst(pll_iopll_rst),
+	.casc_permit(pll_locked),
+	.region(pll2_region),
 	.outclk_0(clk_vid),
 	.locked_ntsc(pll2_locked_ntsc),
-	.locked_pal(pll2_locked_pal)
+	.locked_pal(pll2_locked_pal),
+	.locked_mpal(pll2_locked_mpal)
 );
 
-// Any of the three PLLs unlocked, two flops into clk_1x; it feeds n64top's pll_unlocked (error bit 31).
+// Any of the four PLLs unlocked, two flops into clk_1x; it feeds n64top's pll_unlocked (error bit 31).
 reg [1:0] pll_unlocked_sr = 2'b11;
-always @(posedge clk_1x) pll_unlocked_sr <= {pll_unlocked_sr[0], ~(pll_locked & pll2_locked_ntsc & pll2_locked_pal)};
+always @(posedge clk_1x)
+	pll_unlocked_sr <= {pll_unlocked_sr[0], ~(pll_locked & pll2_locked_ntsc & pll2_locked_pal & pll2_locked_mpal)};
 wire pll_unlocked = pll_unlocked_sr[1];
 `else
 pll pll
@@ -295,7 +302,8 @@ parameter CONF_STR = {
 wire  [1:0] buttons;
 wire [127:0] status;
 `ifdef MISTER_DE25
-assign pll2_pal = status[79];
+// a3139ec's region is status[79] alone, as its cfg_block reads it; T20 makes it status[80:79] (MPAL = 2'b10)
+assign pll2_region = {1'b0, status[79]};
 `endif
 wire        forced_scandoubler;
 
