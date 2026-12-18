@@ -519,7 +519,7 @@ output (log: `/mnt/source/n64-pll-out/pll-search.log`); the DE10 columns are ari
 - **Against the DE10 the port is built from (a3139ec)**, every rate is closer: NTSC 11.8 times, PAL 4.8 times,
   and MPAL exists where a3139ec has none. **Against the DE10 after T20** (32-bit fractional words, under 0.001 ppm)
   every rate is further off, by 3 to 27 ppm. No route-A layout reaches sub-ppm for all three: that needs three
-  cascades, and the board has one (§3.3). This is the one remaining exception to the owner's rule; it is inside a
+  cascades, and the board has one (§3.3). It is inside a
   crystal's own tolerance (about ±50 ppm, FW:docs/DE25_PLL.md:211-216). 27 ppm is 0.1 s an hour.
 - **NTSC: a cascade from the core PLL** (FW 7c9ca80, FW:docs/DE25_PLL.md 2.5). `de25_pll_core` is generated as an
   upstream (`gui_enable_upstream_out_clk`) and `de25_pll_vid` takes its `outclk_1`, `clk_93`, as reference, with
@@ -1351,7 +1351,7 @@ Test software is named only. Nothing here ships ROM content.
    console's true values: NTSC +3.18 ppm by a cascade from the core PLL's `clk_93`, PAL -27.34 ppm, MPAL -17.91
    ppm on a third PLL (§3.2-3.4). Every rate is closer than a3139ec's DE10 (-37.35, -131.50 ppm, no MPAL). The
    `pll_up` cascade (0.00 ppm NTSC) is not built: it moves the core PLL and its SDRAM clock to an HVIO site, where
-   the clock gates do not fit (§3.3). **Remaining exception, for the owner to confirm:** after T20 the DE10 is
+   the clock gates do not fit (§3.3). After T20 the DE10 is
    under 0.001 ppm on all three, so each DE25 rate is 3 to 27 ppm further off; no route-A layout avoids that.
 3. Cheats are missing in phase 1 and return only if `MISTER_DE25_DDRAM2_CPU` fits (§2.7).
 4. Cart ROM, IPL and 64DD disk stay direct memory copies into HPS memory; OCRAM carries the OSD, the streamed
