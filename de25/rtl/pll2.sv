@@ -19,11 +19,11 @@
 `default_nettype none
 
 // N64.sv's `pll2` under MISTER_DE25: clk_vid from de25_pll_vid (NTSC) or de25_pll_vid_alt (PAL) by a selector,
-// both fixed IOPLLs at HVIO sites on PLL_REFCLK (rates and ppm: de25/SPEC.md 3.2, MPAL 3.4).
+// both fixed IOPLLs at HVIO sites on PLL_REFCLK, BF23 on route A (rates and ppm: de25/SPEC.md 3.2, MPAL 3.4).
 
 module pll2
 (
-	input  wire refclk,    // PLL_REFCLK
+	input  wire refclk,    // PLL_REFCLK: BF23 (clk_br), never trimmed
 	input  wire rst,       // PLL_REFRST
 	input  wire clk_fab,   // CLK_50M: its first edges are the fabric's release
 	input  wire pal,       // 1 selects the PAL PLL (any clock domain)
