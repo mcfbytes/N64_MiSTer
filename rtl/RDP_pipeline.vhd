@@ -182,6 +182,8 @@ architecture arch of RDP_pipeline is
    -- stage shiftreg outputs
    signal addr_PALETTE              : unsigned(25 downto 0);
    signal corrected_color_TEXSELECT : tcolor4_u9;
+   signal addr_PALETTE_slv          : std_logic_vector(25 downto 0);
+   signal color_TEXSELECT_slv       : std_logic_vector(35 downto 0);
    
    -- stage register
    signal stage_valid         : unsigned(0 to STAGE_OUTPUT - 1);
@@ -441,15 +443,17 @@ begin
 
    -- shiftregs
    iShiftreg_addr : entity mem.Shiftreg generic map (USE_BRAM => '1', DEPTH => STAGE_PALETTE + 1, BITS => 26)
-   port map (clk => clk1x, clk_en => pipeIn_trigger, data_in  => std_logic_vector(pipeIn_addr), unsigned(data_out) => addr_PALETTE);
+   port map (clk => clk1x, clk_en => pipeIn_trigger, data_in  => std_logic_vector(pipeIn_addr), data_out => addr_PALETTE_slv);
+   addr_PALETTE <= unsigned(addr_PALETTE_slv);
    
    iShiftreg_color : entity mem.Shiftreg generic map (USE_BRAM => '1', DEPTH => STAGE_TEXSELECT + 1, BITS => 36)
    port map (clk => clk1x, clk_en => pipeIn_trigger, 
       data_in  => std_logic_vector(corrected_color(3)) & std_logic_vector(corrected_color(2)) & std_logic_vector(corrected_color(1)) & std_logic_vector(corrected_color(0)), 
-      unsigned(data_out(35 downto 27)) => corrected_color_TEXSELECT(3),
-      unsigned(data_out(26 downto 18)) => corrected_color_TEXSELECT(2),
-      unsigned(data_out(17 downto 9))  => corrected_color_TEXSELECT(1),
-      unsigned(data_out( 8 downto 0))  => corrected_color_TEXSELECT(0));
+      data_out => color_TEXSELECT_slv);
+   corrected_color_TEXSELECT(3) <= unsigned(color_TEXSELECT_slv(35 downto 27));
+   corrected_color_TEXSELECT(2) <= unsigned(color_TEXSELECT_slv(26 downto 18));
+   corrected_color_TEXSELECT(1) <= unsigned(color_TEXSELECT_slv(17 downto 9));
+   corrected_color_TEXSELECT(0) <= unsigned(color_TEXSELECT_slv( 8 downto 0));
                  
    process (clk1x)
       variable cvgCounter : unsigned(3 downto 0);

@@ -94,7 +94,7 @@ These framework checks do not apply to this tree: `tb/offstate.sh` and `tb/stati
 1. The DE10 compile, Quartus 17.0.2 (`theypsilon/quartus-lite-c5:17.0.2`), revision `N64`. Run it in a
    `git archive` export of this commit, so it cannot clash with the DE25 build's `output_files/`. Use
    `/mnt/source/de25-bench/G0b/de10-build.sh`'s slot pattern. It is the acceptance for T02, T25 and the
-   VI_linefetch fix, and now also for the DE10 `sys/` moved to 89fc960.
+   VI_linefetch fix, the `RDP_pipeline` port maps (below), and now also for the DE10 `sys/` moved to 89fc960.
 2. `de25/tools/fetch-baseline.sh` (not Quartus), then T13a `de25/tools/build.sh --ipgen-only N64_DE25` in
    `/mnt/source/N64_MiSTer`.
 3. T13b, the first DE25 build: `de25/tools/build.sh --detached N64_DE25`, then `--from reports`. Expect the HPS IO
@@ -140,3 +140,26 @@ What ipgen will be asked (dry run): `de25_pll_core` 62.5 93.75 125 62.5@11500ps 
 `de25_pll_vid` on 93.75 MHz, M 229 N 7 C 63, `gui_enable_permit_cal`; `de25_pll_vid_alt` 49.655172;
 `de25_pll_vid_alt2` 48.627451; `de25_clkmux4` NUM_CLOCKS 4, glitch-free. The DE10 compile owed above (item 1) is
 unchanged by this work: no DE10 text moved.
+
+## Fit 1 (2026-12-18): Pro synthesis traps
+
+Fit 1 stopped at Error 17821: `rtl/RDP_pipeline.vhd` mapped `unsigned(data_out(35 downto 27))` and
+`unsigned(data_out)` as formals. Both Shiftregs now drive a whole `std_logic_vector` signal, converted by concurrent
+assignments: the same hardware, so the change is unconditional, as the VI_linefetch fix was (item 1 above).
+
+The sweep of N64's own VHDL and Verilog for the Pro traps found so far (scratch scripts and GHDL `--synth` per
+entity; `sys/` is the framework's):
+
+| Trap | Found |
+|---|---|
+| (a) sliced or converted formals | the two above only |
+| (b) unequal widths in and/or/xor | none (Verilator `-Wall` on the Verilog, a width scan of the VHDL) |
+| (c) case without others, choices incomplete | none in VHDL (GHDL analyses every file); `N64.sv` 973/979 lack `2'b11` in a clocked block, which holds the registers on both Quartus versions |
+| (d) `output reg` driven by an instance | none |
+| (e) nets used before declaration | 15 at module scope (`N64.sv`, `sdram.sv`), none in a generate block; Pro warns (16749) and resolves them, as in NES |
+| (g) loops over 5000 iterations | none: the largest RAM is 2^12 words (GHDL elaboration of every RAM form's generics) |
+
+Fit 1's three 16788 warnings in N64 files are fields never assigned upstream, the same on the DE10:
+`rdram_writeMask`/`rdram_dataWrite` index 3 (PI only reads) and `videoout_request.lineInNext` in
+`VI_videoout_async` (its initial value 0). To check in fit 2's report: no latch on `color_1_A`
+(`RDP_BlendColor.vhd:72`, choices 0-3 complete with `others => null`); GHDL infers one.
