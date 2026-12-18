@@ -159,10 +159,13 @@ SRC="$O/de25_stubs_n64.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/de25_lp4b.sv
  sys/de25/de25_ddram_split.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_sdram_clk.sv sys/de25/de25_h2f_ram.sv
+ sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
+ sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  sys/scanlines.v sys/shadowmask.sv sys/math.sv $O/osd_tb.v $O/ddr_svc_tb.sv $O/ascal_wrap.sv $O/ascal_nl.v
  $O/N64.sv rtl/sdram.sv rtl/savestate_ui.sv rtl/N64_SNAC.v $O/n64top_stub.sv $O/n64_elab_stubs.sv $DESRC"
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
-BASE="-DDE25_PIX_TX_PS=$TXPS -DMISTER_DE25 -DMISTER_LW -DMISTER_DE25_VIDEO -DMISTER_LW_PAD -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_FIO
+BASE="-DDE25_PIX_TX_PS=$TXPS -DMISTER_DE25 -DMISTER_LW -DMISTER_DE25_VIDEO -DMISTER_DE25_SI5332
+ -DMISTER_LW_PAD -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_FIO
  -DMISTER_OCRAM_FIO_GAP=5 -DMISTER_FB -DMISTER_DOWNSCALE_NN -DMISTER_DISABLE_ALSA -DMISTER_DISABLE_YC
  -DMISTER_DISABLE_VGA_SCALER -DMISTER_DISABLE_DOWNSCALE"
 DDR2="-DMISTER_DE25_DDRAM2"
