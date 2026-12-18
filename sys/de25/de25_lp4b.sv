@@ -7,13 +7,18 @@
 //  - The device calibrates after every configuration and its content is then undefined. `ready` (clk_br) is 1
 //    while the memory serves: the EMIF's port is usable, its status word (AXI4-Lite 0x05000400, polled) says
 //    calibrated, the fabric is released, the master runs and (CPU = 1) the bridge's port is open. Until then every
-//    port holds waitrequest.
-//  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, the EMIF's port is not
-//    usable and calibrated 2^TMO clk_br cycles after user mode, the port stops being usable later, or the EMIF
-//    keeps a burst (below). ready is 0 while fail is 1.
+//    port holds waitrequest. A status read answered with a non-OKAY RRESP is "not calibrated": it sets neither
+//    calibrated nor failed.
+//  - `fail` (clk_br) is sticky to the next configuration: a status word says failed, a status read waits 2^16
+//    clk_br cycles for its ARREADY or RVALID, the EMIF's port is not usable and calibrated 2^TMO clk_br cycles
+//    after user mode, the port stops being usable later or the PLL loses lock after it was, the master ran and
+//    was then stopped by a fault or a lock loss (dead_lwx), or the EMIF keeps a burst (below). ready is 0 while
+//    fail is 1, and the master never runs again in that configuration. ready, core_open and rerr are also 0
+//    while the PLL is unlocked (lock_s): clk_axi may then stop, and their clk_axi sources with it.
 //  - The EMIF outlives a reset of the shell (a warm reboot), so its port is never left mid-burst: when rst_ddr
-//    rises the master is stopped (run 0), drained to idle, and only then reset, to start again after rst_ddr.
-//    A drain that has not ended after 2^DRN clk_axi cycles sets fail.
+//    rises the master is stopped (run 0), drained (ddr_axi4's `drained`: idle, and every word its ports owe
+//    handed over), and only then reset, to start again after rst_ddr. A drain that has not ended after 2^DRN
+//    clk_axi cycles sets fail.
 //  - t_cal: user mode to the first "calibrated" status word, in 2^16 clk_br cycles, saturating.
 
 `default_nettype none
@@ -21,11 +26,11 @@
 module de25_lp4b
 #(
 	parameter TMO = 29,            // fail when not calibrated 2^TMO clk_br cycles after user mode (16..29)
-	parameter DRN = 20,            // and when a drain has not ended after 2^DRN clk_axi cycles
+	parameter DRN = 20,            // and when a drain has not ended after 2^DRN clk_axi cycles (5..30)
 	parameter CPU = 1              // 1: ram2 is the bridge's port; 0: no such port (its inputs tied low)
 )
 (
-	input  wire        clk_br,       // V16, running from user mode: the status side and the EMIF's AXI4-Lite port
+	input  wire        clk_br,       // BF23, running from user mode: the status side and the EMIF's AXI4-Lite port
 	input  wire        ninit_done,   // high until user mode
 	input  wire        rst_br,       // clk_br: the shell's reset, a register (the bridge port's side of ddr_axi4)
 	input  wire        clk_axi,      // the EMIF's user clock (clk_ddr_f), running from user mode
@@ -34,7 +39,7 @@ module de25_lp4b
 
 	output wire        ready,        // clk_br
 	output reg         fail = 1'b0,  // clk_br
-	output wire        rerr,         // clk_br: a bus error of the master since user mode (sticky)
+	output wire        rerr,         // clk_br: a bus error of the master since user mode or the EMIF's last reset
 	output wire [15:0] t_cal,        // clk_br
 	output wire        core_open,    // clk_br: ram1's port is open
 
@@ -106,6 +111,14 @@ wire  [6:0] b_bid, b_rid;
 
 wire        lt_arvalid, lt_arready, lt_rvalid, lt_rready;
 wire [31:0] lt_rdata;
+wire  [1:0] lt_rresp;
+
+// TMO 16..29 as documented (tcal_w's zero extension breaks above 30); DRN 5..30 (B_HOLD and the drain's floor
+// use bn[4], which the timeout bit must lie above)
+generate
+	if (TMO < 16 || TMO > 29 || DRN < 5 || DRN > 30)
+		begin : g_bad de25_lp4b_bad_parameters param_guard(); end
+endgenerate
 
 /* verilator lint_off PINCONNECTEMPTY */
 de25_emif_b emif_b
@@ -169,7 +182,7 @@ de25_emif_b emif_b
 	.s0_axi4lite_bvalid(),
 	.s0_axi4lite_rready(lt_rready),
 	.s0_axi4lite_rdata(lt_rdata),
-	.s0_axi4lite_rresp(),
+	.s0_axi4lite_rresp(lt_rresp),
 	.s0_axi4lite_rvalid(lt_rvalid),
 	.mem_0_cs(LPDDR4B_CS_n),
 	.mem_0_ca(LPDDR4B_CA),
@@ -192,10 +205,17 @@ reg         ready_lwx = 1'b0;      // clk_axi: ctrl_ready, registered for its cr
 always @(posedge clk_axi) ready_lwx <= ctrl_ready & ~rst_emif;
 wire        port_s;                // clk_br: the EMIF's port is usable
 lw_sync #(.W(1)) port_sync(.clk(clk_br), .d(ready_lwx), .q(port_s));
+// clk_br: the PLL is locked. Its loss is seen at once (the cell's asynchronous assertion), even with clk_axi stopped
+wire        unlock_br;
+de25_rst_sync lock_rst(.clk(clk_br), .src(~axi_locked), .q(unlock_br));
+wire        lock_s = ~unlock_br;
 
 reg         stuck_lwx = 1'b0;      // clk_axi: a drain did not end
 wire        stuck_s;
 lw_sync #(.W(1)) stuck_sync(.clk(clk_br), .d(stuck_lwx), .q(stuck_s));
+reg         dead_lwx = 1'b0;       // clk_axi: the master ran, then a fault or a lock loss stopped it (below)
+wire        dead_s;
+lw_sync #(.W(1)) dead_sync(.clk(clk_br), .d(dead_lwx), .q(dead_s));
 
 reg [TMO:0] tm = {(TMO+1){1'b0}};  // clk_br cycles since user mode, stopping at 2^TMO
 reg  [15:0] tcal_q = 16'd0;
@@ -204,6 +224,7 @@ reg         was_ok = 1'b0;         // the port was usable and calibrated at some
 reg         fail_lwx = 1'b0;       // fail, registered for its crossing
 reg   [1:0] ls = 2'd0;             // the status poll: 0 wait, 1 address, 2 data
 reg   [4:0] lwait = 5'd0;
+reg  [16:0] lto = 17'd0;           // clk_br cycles the poll has waited in 1 or 2 (16 bits and a sticky carry)
 
 assign lt_arvalid = (ls == 2'd1);
 assign lt_rready  = (ls == 2'd2);
@@ -213,23 +234,28 @@ wire [31:0] tcal_w = {{(31-TMO){1'b0}}, tm} >> 16;
 always @(posedge clk_br) begin
 	if (rst_tm) begin
 		tm <= {(TMO+1){1'b0}}; tcal_q <= 16'd0; cal_lwx <= 1'b0; was_ok <= 1'b0; ls <= 2'd0; lwait <= 5'd0; fail <= 1'b0;
-		fail_lwx <= 1'b0;
+		fail_lwx <= 1'b0; lto <= 17'd0;
 	end
 	else begin
 		if (~tm[TMO]) tm <= tm + 1'd1;
+		lto <= (ls == 2'd0) ? 17'd0 : lto + {16'd0, ~lto[16]};
 		case (ls)
 			2'd0: begin lwait <= lwait + 1'd1; if (&lwait) ls <= 2'd1; end
-			2'd1: if (lt_arready) ls <= 2'd2;
+			2'd1: if (lt_arready) begin ls <= 2'd2; lto <= 17'd0; end
 			default: if (lt_rvalid) begin
 				ls <= 2'd0;
-				if (lt_rdata[0] & ~cal_lwx) begin cal_lwx <= 1'b1; tcal_q <= tm[TMO] ? 16'hFFFF : tcal_w[15:0]; end
-				if (lt_rdata[1]) fail <= 1'b1;
+				if (lt_rresp == 2'b00) begin
+					if (lt_rdata[0] & ~cal_lwx) begin cal_lwx <= 1'b1; tcal_q <= tm[TMO] ? 16'hFFFF : tcal_w[15:0]; end
+					if (lt_rdata[1]) fail <= 1'b1;
+				end
 			end
 		endcase
+		if (lto[16] & (ls != 2'd0)) fail <= 1'b1;
 		if (port_s & cal_lwx) was_ok <= 1'b1;
 		if (was_ok & ~port_s) fail <= 1'b1;
+		if (was_ok & ~lock_s) fail <= 1'b1;
 		if (tm[TMO] & ~was_ok) fail <= 1'b1;
-		if (stuck_s) fail <= 1'b1;
+		if (stuck_s | dead_s) fail <= 1'b1;
 		fail_lwx <= fail;
 	end
 end
@@ -245,7 +271,7 @@ reg   [1:0] bs = B_HOLD;
 reg         rst_b = 1'b1;          // ddr_axi4's reset: a register, as its contract asks
 reg         run_b = 1'b0;
 reg [DRN:0] bn = {(DRN+1){1'b0}};
-wire        b_idle, b_rerr;
+wire        b_drained, b_rerr;
 wire  [1:0] b_open;
 
 always @(posedge clk_axi) begin
@@ -253,11 +279,11 @@ always @(posedge clk_axi) begin
 		bs <= B_HOLD; rst_b <= 1'b1; run_b <= 1'b0; bn <= {(DRN+1){1'b0}}; stuck_lwx <= 1'b0;
 	end
 	else case (bs)
-		// in reset at least 16 cycles, then until the memory serves and the fabric is released
+		// in reset at least 16 cycles, then until the memory serves and the fabric is released; never after dead
 		B_HOLD: begin
 			rst_b <= 1'b1; run_b <= 1'b0;
 			if (~bn[4]) bn <= bn + 1'd1;
-			else if (ok_a & ~rst_ddr) begin bs <= B_RUN; rst_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
+			else if (ok_a & ~rst_ddr & ~dead_lwx) begin bs <= B_RUN; rst_b <= 1'b0; bn <= {(DRN+1){1'b0}}; end
 		end
 		B_RUN: begin
 			run_b <= 1'b1;
@@ -268,9 +294,25 @@ always @(posedge clk_axi) begin
 			run_b <= 1'b0;
 			bn <= bn + 1'd1;
 			if (bn[DRN]) stuck_lwx <= 1'b1;
-			if ((b_idle & bn[4]) | bn[DRN]) begin bs <= B_HOLD; rst_b <= 1'b1; bn <= {(DRN+1){1'b0}}; end
+			if ((b_drained & bn[4]) | bn[DRN]) begin bs <= B_HOLD; rst_b <= 1'b1; bn <= {(DRN+1){1'b0}}; end
 		end
 	endcase
+end
+
+// A fault (ok_a low with the master out of B_HOLD) or a lock loss (rst_emif, which resets bs without a drain)
+// after the master ran is terminal: dead_lwx holds B_HOLD until the next configuration, so B never restarts on
+// a timing race. A warm reboot's drain (rst_ddr, ok_a high) is neither, and B starts again after it.
+wire        rst_init_a;            // clk_axi, from ninit_done alone: rst_emif never clears ran or dead_lwx
+de25_rst_sync init_rst(.clk(clk_axi), .src(ninit_done), .q(rst_init_a));
+reg         ran = 1'b0;            // the master has run in this configuration
+always @(posedge clk_axi) begin
+	if (rst_init_a) begin
+		ran <= 1'b0; dead_lwx <= 1'b0;
+	end
+	else begin
+		if (bs == B_RUN) ran <= 1'b1;
+		dead_lwx <= dead_lwx | ((ran | (bs == B_RUN)) & (rst_emif | ((bs != B_HOLD) & ~ok_a)));
+	end
 end
 
 assign vbuf_ok = ~rst_b;
@@ -283,9 +325,12 @@ always @(posedge clk_axi) begin
 	rerr_lwx  <= ~rst_emif & (rerr_lwx | (b_rerr & ~rst_b));
 	copen_lwx <= b_open[0] & ~rst_b;
 end
-wire        serve_s;
-lw_sync #(.W(3)) serve_sync(.clk(clk_br), .d({copen_lwx, serve_lwx, rerr_lwx}), .q({core_open, serve_s, rerr}));
-assign ready = serve_s & ~fail;
+wire        serve_s, copen_s, rerr_s;
+lw_sync #(.W(3)) serve_sync(.clk(clk_br), .d({copen_lwx, serve_lwx, rerr_lwx}), .q({copen_s, serve_s, rerr_s}));
+// these copies freeze if clk_axi stops: each is 0 while the PLL is unlocked
+assign ready     = serve_s & ~fail & lock_s;
+assign core_open = copen_s & lock_s;
+assign rerr      = rerr_s & lock_s;
 
 /* verilator lint_off PINCONNECTEMPTY */
 ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_0000), .RD_OUT(4), .WR_OUT(4),
@@ -294,7 +339,8 @@ ddr_axi4 #(.DDR_LO(32'h0000_0000), .DDR_HI(32'h4000_0000), .DDR_OFS(32'h0000_000
 	.clk(clk_axi),
 	.rst(rst_b),
 	.run(run_b),
-	.idle(b_idle),
+	.idle(),
+	.drained(b_drained),
 	.oob(),
 	.rerr(b_rerr),
 	.port_open(b_open),

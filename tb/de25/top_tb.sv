@@ -24,7 +24,7 @@
 // of them must have left X (the reset, not the initial value, sets them). Then the bench host does what a host
 // does, in the two-stage order of CORRECTIONS-r2 C9 and C10:
 //   1  probe: SHELL_MAGIC, SHELL_GEN and PAIR_MAGIC; GPI in the ID view (GPO[31] = 0) reads the core magic
-//   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's V16 frequency)
+//   2  measure: TICKS read twice a known time apart counts one per bridge cycle (the bench's BF23 frequency)
 //   3  before the release: clk_sys, CLK_50M and the window's clock have had no edge; a window read is 0xDEADBEEF
 //      and a window store is dropped; FABRIC_CTRL and SHELL_STAT.released read 0; GPI's runtime view already shows
 //      bits 25 and 24 (the firewall is in the bitstream), 22 and 31 clear; the directory reads 0xDEADBEEF and a pad
@@ -51,15 +51,20 @@
 //      OCRAM model stalled): the port stays in reset until the master has dropped it, so nothing it started before
 //      the reboot is taken after; the master does not restart with RUN left high; a hello after the second release
 // Every LW access must be answered within the BFM's bound (no access waits on the core's clock).
-// Parameters: BR_HALF_PS (the bridge clock CLOCK1_50: 10000 = 50 MHz, 5000 = 100 MHz).
+// Parameters: BR_HALF_PS (the bridge clock CLOCK2_50, BF23: 10000 = 50 MHz, 5000 = 100 MHz).
 
 module top_tb;
 
 parameter integer BR_HALF_PS = 10000;
 localparam [20:0] INIT_HOLD = 21'd2000;
 
-reg CLOCK1_50 = 1'b0;
+reg CLOCK2_50 = 1'b0;
+always #(BR_HALF_PS / 1000.0) CLOCK2_50 = ~CLOCK2_50;
+reg CLOCK1_50 = 1'b0;   // V16: pll_pix's reference alone (route A), the same frequency
 always #(BR_HALF_PS / 1000.0) CLOCK1_50 = ~CLOCK1_50;
+wire cam_scl, cam_sda;   // CAM_I2C: no Si5332 on the bench's bus (the absent-chip path)
+pullup(cam_scl);
+pullup(cam_sda);
 
 // stage 2's clocks: edges counted from time 0 (an edge out of X counts)
 integer e_sys = 0, e_50 = 0, e_lw = 0;
@@ -129,8 +134,8 @@ always @(posedge dut.sys_top.clk_ddr_f)
 		end
 	end
 `endif
-// pll_pix's and pll_audio's references (clk50, gated): no edge before the release; and each IOPLL's reset falls
-// only after its reference has run (at least 2 edges while held)
+// pll_audio's reference (clk50, gated): no edge before the release; pll_pix's (V16, ungated on route A) runs, its
+// reset held; each IOPLL's reset falls only after its reference has run (at least 2 edges while held)
 integer e_pixref = 0, e_audref = 0, pixref_held = 0, audref_held = 0, pllref_rel_n = 0, pllref_rel_bad = 0;
 always @(posedge dut.sys_top.pll_pix.refclk) begin
 	e_pixref = e_pixref + 1;
@@ -174,14 +179,19 @@ pullup(hdmi_sda);
 `define DE25_TB_ADV
 wire adv_int_n;
 pullup(adv_int_n);
-adv7513_model adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));
+adv7513_model #(.I2C_HZ(2_000_000)) adv(.scl(hdmi_scl), .sda(hdmi_sda), .int_n(adv_int_n));   // hdmi_out's rate below
 initial begin adv.regs[8'h42] = 8'h60; adv.regs[8'h3E] = 8'h40; adv.regs[8'h9E] = 8'h10; end
+// hdmi_out's reset (rst_aud) cuts a walk at the warm reboots: the model's timing monitor skips the cut
+always @* adv.tmon_off = dut.sys_top.rst_aud !== 1'b0;
 `endif
 `endif
 
 de25_top #(.INIT_HOLD(INIT_HOLD)) dut
 (
+	.CLOCK2_50(CLOCK2_50),
 	.CLOCK1_50(CLOCK1_50),
+	.CAM_I2C_SCL(cam_scl),
+	.CAM_I2C_SDA(cam_sda),
 	.KEY(KEY),
 	.SW(SW),
 	.LED(LED),
@@ -467,7 +477,7 @@ task automatic video_path;
 	integer a0, f0, w, v0, o0;
 	begin
 		$display("top_tb: the video path");
-		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL)", d, 32'h1F);
+		rd(CAPS, d);         expect32("SHELL_CAPS with the video macro (pair, DDR, HDMI, audio, HDMI_CTL, PCLK, SI5332)", d, 32'h19F);
 		expect1("rst_f2s released after the release", dut.rst_f2s, 1'b0);
 		// a small mode on pll_pix's clock (0x20, words 0-7): 64x32 active in 88x40, 23.7 us a frame
 		cmd(16'h0020, 8, {32'd0, 16'd64, 16'd8, 16'd8, 16'd8, 16'd32, 16'd2, 16'd2, 16'd4});
@@ -526,6 +536,7 @@ task automatic video_path;
 		expect1("FB STATUS not idle after the boundary", d[2], 1'b0);
 		expect32("FB STATUS scale", {29'd0, d[6:4]}, 32'd0);
 		frames(4);
+		cmd40("0x40, the scan-out block's framebuffer", 1'b1);
 		hd_clear; frames(2);
 		if (dut.hps.n_ar_fb > 0 && dut.hps.ar_fb_min == 40'h00_A000_1000)
 			$display("  ok the framebuffer stream reaches F2SDRAM at the CPU address BASE names (%0d reads, first 0x%010h)",
@@ -585,6 +596,12 @@ task automatic video_path;
 			$display("FAIL idle %b after %0d frames with the core's framebuffer read (%0d reads)", d[2], w, n_vfb - a0);
 			fails = fails + 1;
 		end
+		// 0x40 with the core's framebuffer in FB_* (scan_en 0): words 2-7 non-zero, so a reply of 0 fails
+		expect32("FB_* from emu's fb_* (FB_EN, FB_FMT, FB_WIDTH, FB_HEIGHT)",
+		         {dut.sys_top.FB_EN, dut.sys_top.FB_FMT, dut.sys_top.FB_WIDTH, dut.sys_top.FB_HEIGHT},
+		         {1'b1, 6'b010110, 12'd16, 12'd8});
+		expect32("FB_BASE from emu's fb_base", dut.sys_top.FB_BASE, 32'h2000_2000);
+		cmd40("0x40, the core's own framebuffer", 1'b0);
 		release dut.sys_top.fb_en; release dut.sys_top.fb_fmt; release dut.sys_top.fb_base;
 		release dut.sys_top.fb_width; release dut.sys_top.fb_height; release dut.sys_top.fb_stride;
 		frames(3); dut.hps.fb_alt = 40'd0;
@@ -669,9 +686,10 @@ task automatic video_path;
 		frames(2);
 		rd(FB + 'h24, d);    expect1("a SLVERR read: STATUS read error (bit 1)", d[1], 1'b1);
 		rd(SH + 'h1C, d);    expect1("a SLVERR read: DDR_STAT rerr (bit 16)", d[16], 1'b1);
-		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed
+		// the transmitter's table walk, with no ADV7513 on the bench: done, and NACKed (64 entries at 2 MHz with
+		// Standard-mode START and STOP steps: 64 x 512 clk_audio cycles, 1.33 ms)
 		w = 0; d = 0;
-		while (!d[7] && w < 400) begin #2000; rd(FB + 'h24, d); w = w + 1; end
+		while (!d[7] && w < 1000) begin #2000; rd(FB + 'h24, d); w = w + 1; end
 		expect1("FB STATUS 7: the ADV7513 table walked", d[7], 1'b1);
 `ifdef DE25_TB_ADV
 		expect1("FB STATUS 8: not NACKed (the bench's ADV7513 ACKs)", d[8], 1'b0);
@@ -758,7 +776,7 @@ task automatic pad_dropped(input string what, input [31:0] v);
 	begin
 		p0 = n_padwe; j0 = dut.sys_top.emu.hps_io.joystick_0;
 		wr(pad_a(8'h02, 8'd0), v);
-		repeat (300) @(posedge CLOCK1_50);
+		repeat (300) @(posedge CLOCK2_50);
 		if (n_padwe == p0 && dut.sys_top.emu.hps_io.joystick_0 === j0)
 			$display("  ok %s: answered, nothing reached the core", what);
 		else begin
@@ -1051,6 +1069,39 @@ task automatic fb_words(input string pass);
 		wr(FB + 'h08, 32'd0);
 	end
 endtask
+
+// command 0x40 (Main's framebuffer query): the command word answers fb_crc, words 0-7 the DE10's (sys_top.v), word 2
+// {scan_en, FB_EN, FB_FMT}; the words are compared with sys_top's registers as they stand (none moves meanwhile)
+task automatic cmd40(input string what, input want_scan);
+	reg  [7:0] crc;
+	reg [127:0] got, want;
+	integer k;
+	begin
+		crc = {dut.sys_top.scan_en, dut.sys_top.FB_EN, dut.sys_top.FB_FMT}
+		      ^ dut.sys_top.FB_WIDTH[7:0]  ^ dut.sys_top.FB_WIDTH[11:8]
+		      ^ dut.sys_top.FB_HEIGHT[7:0] ^ dut.sys_top.FB_HEIGHT[11:8]
+		      ^ dut.sys_top.arx[7:0] ^ dut.sys_top.arx[11:8] ^ dut.sys_top.arxy
+		      ^ dut.sys_top.ary[7:0] ^ dut.sys_top.ary[11:8];
+		want = {{3'd0, dut.sys_top.arxy, dut.sys_top.arx}, {3'd0, dut.sys_top.arxy, dut.sys_top.ary},
+		        {8'd0, dut.sys_top.scan_en, dut.sys_top.FB_EN, dut.sys_top.FB_FMT},
+		        {4'd0, dut.sys_top.FB_WIDTH}, {4'd0, dut.sys_top.FB_HEIGHT},
+		        dut.sys_top.FB_BASE[15:0], dut.sys_top.FB_BASE[31:16], {2'd0, dut.sys_top.FB_STRIDE}};
+		spi_w(IOVIEW | UIO, 16'h0040, r);
+		expect32({what, ": 0x40's command word answers fb_crc"}, {16'd0, r}, {24'd0, crc});
+		for (k = 0; k < 8; k = k + 1) begin spi_w(IOVIEW | UIO, 16'h0000, r); got[16*(7-k) +: 16] = r; end
+		wr(GPO, IOVIEW);
+		bad = 0;
+		for (k = 0; k < 8; k = k + 1)
+			if (got[16*(7-k) +: 16] !== want[16*(7-k) +: 16]) begin
+				$display("FAIL %s: 0x40 word %0d 0x%04h, expected 0x%04h", what, k, got[16*(7-k) +: 16],
+				         want[16*(7-k) +: 16]);
+				bad = bad + 1;
+			end
+		expect1({what, ": 0x40 word 2 bit 7 (scan_en)"}, got[16*5 + 7], want_scan);
+		if (bad) fails = fails + 1;
+		else $display("  ok %s: 0x40 answers fb_crc and words 0-7 (word 2 0x%04h)", what, got[16*5 +: 16]);
+	end
+endtask
 `endif
 
 initial begin
@@ -1058,7 +1109,7 @@ initial begin
 	#1000 dut.hps.hrst = 1'b0;           // the HPS leaves reset first (HPS-first boot)
 	wait (dut.ninit_done === 1'b0);
 	$display("top_tb: ninit_done fell at %0t ps, bridge clock %0d MHz", $time, 500000 / BR_HALF_PS);
-	repeat (40) @(posedge CLOCK1_50);
+	repeat (40) @(posedge CLOCK2_50);
 	// 0a: the boot firmware's bridge enable after the load, before any release
 	fw_handshake("after the load, before the release: ");
 
@@ -1087,7 +1138,9 @@ initial begin
 	expect32("window clock edges before the release", e_lw, 0);
 `ifdef MISTER_DE25_VIDEO
 	expect32("clk_ddr (gated), clk_hdmi, clk_audio edges before the release", e_ddr + e_hdmi + e_aud, 0);
-	expect32("pll_pix's and pll_audio's reference edges before the release", e_pixref + e_audref, 0);
+	expect32("pll_audio's reference edges before the release", e_audref, 0);
+	expect32("pll_pix's reference (ungated V16) edges before the release, not while its reset was held",
+	         e_pixref - pixref_held, 0);
 	expect32("the shared text's pll_ddr clock ports (hps_io clk_100, ascal avl_clk): edges before the release",
 	         clk100_edges + e_avl, 0);
 	if (e_ddrf > 100) $display("  ok the F2SDRAM port's clock runs before the release (%0d edges)", e_ddrf);
@@ -1192,7 +1245,7 @@ initial begin
 
 	// 10
 	cyc = 0;
-	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
+	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK2_50); cyc = cyc + 1; end
 	expect1("the core's RESET released", dut.sys_top.reset, 1'b0);
 	pad_path;
 	irq_map;
@@ -1225,7 +1278,7 @@ initial begin
 	// 11: a warm reboot of the HPS, the fabric image kept
 	$display("top_tb: warm reboot (h2f_reset pulsed) at %0t ps", $time);
 	dut.hps.hrst = 1'b1;
-	repeat (20) @(posedge CLOCK1_50);
+	repeat (20) @(posedge CLOCK2_50);
 	expect1("rst_shell asserted with h2f_reset", dut.rst_br, 1'b1);
 `ifdef MISTER_OCRAM
 	dut.hps.ocram_stall = 1'b0;   // the port takes again, once out of reset
@@ -1234,7 +1287,7 @@ initial begin
 `ifdef MISTER_DE25_VIDEO
 	k = e_ddr; cyc = e_hdmi; bad = e_aud;
 `endif
-	repeat (20) @(posedge CLOCK1_50);
+	repeat (20) @(posedge CLOCK2_50);
 	if (e_sys > n0 && e_50 > n1 && e_lw > n2
 `ifdef MISTER_DE25_VIDEO
 	    && e_ddr > k && e_hdmi > cyc && e_aud > bad
@@ -1249,10 +1302,10 @@ initial begin
 	expect32("the video path's resets asserted (rst_ddr rst_hdmi rst_aud)",
 	         {29'd0, dut.sys_top.rst_ddr, dut.sys_top.rst_hdmi, dut.sys_top.rst_aud}, 32'h7);
 	expect1("rst_f2s asserted with the warm reboot", dut.rst_f2s, 1'b1);
-	// the port's VALIDs sampled on the bench's free-running V16, and the port's clock running under its reset
+	// the port's VALIDs sampled on the bench's free-running BF23, and the port's clock running under its reset
 	n0 = dut.hps.n_ar; n1 = dut.hps.n_aw; n2 = e_ddrf; k = e_ddrref; bad = 0;
 	repeat (200) begin
-		@(posedge CLOCK1_50);
+		@(posedge CLOCK2_50);
 		if (dut.f2s_arvalid !== 1'b0 || dut.f2s_awvalid !== 1'b0 || dut.f2s_wvalid !== 1'b0 ||
 		    dut.sys_top.pll_ddr.rst !== 1'b0) bad = bad + 1;
 	end
@@ -1303,7 +1356,7 @@ initial begin
 	else begin $display("FAIL %0d video-domain cycles out of reset with the PLL unlocked", lock_bad); fails = fails + 1; end
 `endif
 	dut.hps.hrst = 1'b0;
-	repeat (10) @(posedge CLOCK1_50);
+	repeat (10) @(posedge CLOCK2_50);
 `ifdef MISTER_OCRAM
 	// RUN is still high: the master stays stopped, and C_HELLO keeps the host's 0
 	dut.hps.ocram_poke(OC_C_HELLO, 32'd0);
@@ -1329,13 +1382,13 @@ initial begin
 	rd(WIN + 'h00, d);  expect32("after the reboot: a window read", d, 32'hDEADBEEF);
 	expect1("after the reboot: rst_lw still asserted", dut.sys_top.rst_lw, 1'b1);
 	n0 = e_lw;
-	repeat (4) @(posedge CLOCK1_50);
+	repeat (4) @(posedge CLOCK2_50);
 	if (e_lw > n0) $display("  ok after the reboot: the window clock still toggles");
 	else begin $display("FAIL after the reboot: the window clock stopped"); fails = fails + 1; end
 	release_fabric("second ");
 	io_view_and_conf_str("second ");
 	cyc = 0;
-	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK1_50); cyc = cyc + 1; end
+	while (dut.sys_top.reset !== 1'b0 && cyc < INIT_HOLD + 1000) begin @(posedge CLOCK2_50); cyc = cyc + 1; end
 	expect1("second: the core's RESET released", dut.sys_top.reset, 1'b0);
 	rd(WIN + 'h00, d); expect32("second: LWDR MAGIC", d, 32'h5244574C);
 	// after the warm reboot the enable is gone: a pad store changes nothing until the host enables again
@@ -1370,9 +1423,9 @@ initial begin
 `ifdef MISTER_DE25_VIDEO
 	// a warm reboot returns the scan-out block to its reset state (CTRL 0)
 	dut.hps.hrst = 1'b1;
-	repeat (20) @(posedge CLOCK1_50);
+	repeat (20) @(posedge CLOCK2_50);
 	dut.hps.hrst = 1'b0;
-	repeat (10) @(posedge CLOCK1_50);
+	repeat (10) @(posedge CLOCK2_50);
 	rd(FB + 'h00, d);   expect32("after a second reboot: the scan-out page", d, 32'hDEADBEEF);
 	release_fabric("third ");
 	rd(FB + 'h08, d);   expect32("after a warm reboot: FB CTRL back to 0", d, 32'd0);

@@ -2,22 +2,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Warning 16754's sites in shared files (sys/osd.v highres and cnt; sys/audio_out.sv div, add, cnt, dly1, dly2): the
 # DE25 build declares them at module or named-block scope under MISTER_DE25. tb/de25/same16754_tb.sv runs each file
-# with MISTER_DE25 and without it (the DE10's text, which tb/de25/de10_same.sh ties to the base revision) under the
-# same stimulus; every output on every clock must match, under the DE25 build's macros and, for osd.v, with the LW
+# with MISTER_DE25 and without it (the DE10's text: Rule A's stock stream is tb/offstate.sh's, the LW/OCRAM stream
+# tb/de25/de10_same.sh's, base text but for its allowlist, neither file listed) under the same stimulus; every output on every clock must match, under the DE25 build's macros and, for osd.v, with the LW
 # OSD tier's too. Icarus applies an initial value once, at time 0, wherever it is declared, so this shows the moved
 # declarations keep their widths, values and bindings; it cannot show what Quartus Prime Pro does with either form.
-# usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in ROOT/$DE25_TB_OUT)
-# env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE as tb/de25/top.sh, when the host has no iverilog
+# usage: tb/de25/same16754.sh [ROOT]   (ROOT: the tree to test, default this one; logs in $DE25_TB_OUT/same16754,
+#                                       or ROOT/out/same16754 for another tree)
+# env:   DE25_TB_OUT (default tb/out/de25, relative or absolute); DE25_TB_IMAGE as tb/de25/top.sh, when the host has
+#        no iverilog. Exit 1: a check failed; 3: a build does not compile (tb/de25/top.sh F: not a kill)
 set -eu
 cd "$(dirname "$0")/../.."
 R=${1:-.}
 O=${DE25_TB_OUT:-tb/out/de25}
+mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ] && ! command -v iverilog >/dev/null; then
 	[ -n "${DE25_TB_IMAGE:-}" ] || { echo "tb/de25/same16754.sh: needs iverilog, or DE25_TB_IMAGE" >&2; exit 2; }
-	exec docker run --rm -u "$(id -u):$(id -g)" -e DE25_TB_INNER=1 -e DE25_TB_OUT="$O" -v "$PWD:/w" -w /w \
+	# under the repository the directory is already in the /w mount: name it there; elsewhere mount it as itself
+	OA=$(cd "$O" && pwd)
+	case $OA in "$PWD") V=""; OI=/w;; "$PWD"/*) V=""; OI=/w/${OA#"$PWD"/};; *) V="-v $OA:$OA"; OI=$OA;; esac
+	# shellcheck disable=SC2086
+	exec docker run --rm -u "$(id -u):$(id -g)" $V -e DE25_TB_INNER=1 -e DE25_TB_OUT="$OI" -v "$PWD:/w" -w /w \
 		"$DE25_TB_IMAGE" sh tb/de25/same16754.sh "$R"
 fi
-o=$R/$O/same16754
+if [ "$R" = . ]; then o=$(cd "$O" && pwd)/same16754; else o=$(cd "$R" && pwd)/out/same16754; fi
 mkdir -p "$o"
 # Each file as tb/de25/top.sh builds osd.v: every register declared without a value starts at 0 (the device's power-up
 # 0, which Icarus would hold at X); audio_out.sv without its aud_mix_top (the bench's stands in). The same edit in
@@ -43,7 +50,7 @@ open(dst, 'w').write(s)
 PYEOF
 done
 BASE="-DMISTER_LW=1 -DMISTER_LW_PAD=1 -DMISTER_LW_EVT=1 -DMISTER_DE25_VIDEO=1"
-fail=0
+fail=0 cfail=0
 one() {   # name dut-define extra-defines files: the two builds, run side by side, their traces compared
 	n=$1 d=$2 x=$3; shift 3
 	for b in de10 de25; do
@@ -51,7 +58,7 @@ one() {   # name dut-define extra-defines files: the two builds, run side by sid
 		# shellcheck disable=SC2086
 		if ! iverilog -g2012 -Wimplicit $BASE $x $m -D$d -o "$o/$n.$b.vvp" -s same16754_tb "$R/tb/de25/same16754_tb.sv" "$@" \
 				> "$o/$n.$b.err" 2>&1; then
-			echo "FAIL same16754 $n: $b does not compile ($o/$n.$b.err)"; tail -5 "$o/$n.$b.err"; fail=1; return
+			echo "FAIL same16754 $n: $b does not compile ($o/$n.$b.err)"; tail -5 "$o/$n.$b.err"; fail=1 cfail=1; return
 		fi
 	done
 	for b in de10 de25; do vvp -n "$o/$n.$b.vvp" +trace="$o/$n.$b.trace" > "$o/$n.$b.log" 2>&1 & done
@@ -70,7 +77,8 @@ one() {   # name dut-define extra-defines files: the two builds, run side by sid
 	fi
 }
 # Icarus's own warning for the construct ("Static variable initialization requires explicit lifetime"), on the files
-# themselves: none in the DE25 build's text, and in the DE10's exactly the seven declarations (the control)
+# themselves: none in the DE25 build's text, and in the DE10's the seven declarations (the control), counted by file
+# (sys/osd.v 2, sys/audio_out.sv 5) so a merge that moves upstream's lines keeps the check
 for b in de10 de25; do
 	m=; [ $b = de25 ] && m=-DMISTER_DE25=1
 	# shellcheck disable=SC2086
@@ -79,16 +87,16 @@ for b in de10 de25; do
 		> "$o/lifetime.$b.err" 2>&1 || true
 	grep 'Static variable initialization' "$o/lifetime.$b.err" | sed "s|^$R/||; s|^\./||" | cut -d: -f1,2 > "$o/lifetime.$b.txt" || true
 done
-want="sys/osd.v:93 sys/osd.v:173 sys/audio_out.sv:152 sys/audio_out.sv:153 sys/audio_out.sv:176 sys/audio_out.sv:211 sys/audio_out.sv:212"
-got10=$(tr '\n' ' ' < "$o/lifetime.de10.txt" | sed 's/ $//')
+want="sys/audio_out.sv 5, sys/osd.v 2"
+got10=$(cut -d: -f1 "$o/lifetime.de10.txt" | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')
 if [ -s "$o/lifetime.de25.txt" ]; then
 	echo "FAIL same16754 lifetime: Icarus warns of an always-local initial value in the DE25 build: $(tr '\n' ' ' < "$o/lifetime.de25.txt")"; fail=1
 elif [ "$got10" != "$want" ]; then
-	echo "FAIL same16754 lifetime: the DE10 build's warnings are not the seven sites: $got10"; fail=1
+	echo "FAIL same16754 lifetime: the DE10 build's warnings by file are not the seven sites' ($want): $got10"; fail=1
 else
-	echo "PASS same16754 lifetime: Icarus warns of no always-local initial value in osd.v or audio_out.sv as the DE25 build reads them; the DE10's text gives the seven: $got10"
+	echo "PASS same16754 lifetime: Icarus warns of no always-local initial value in osd.v or audio_out.sv as the DE25 build reads them; the DE10's text gives the seven: $got10 ($(tr '\n' ' ' < "$o/lifetime.de10.txt" | sed 's/ $//'))"
 fi
 one osd DUT_OSD "" "$o/osd.v"
 one osd_lw DUT_OSD "-DMISTER_LW_OSD=1 -DLW_OSD_TB=1" "$o/osd.v"
 one audio DUT_AUD "" "$o/audio_out.v" "$o/i2s.v" "$o/spdif.v" "$o/sigma_delta_dac.v" "$o/iir_filter.v"
-[ $fail -eq 0 ] && echo "PASS tb/de25/same16754.sh" || { echo "FAIL tb/de25/same16754.sh"; exit 1; }
+[ $fail -eq 0 ] && echo "PASS tb/de25/same16754.sh" || { echo "FAIL tb/de25/same16754.sh"; [ $cfail -eq 0 ] || exit 3; exit 1; }

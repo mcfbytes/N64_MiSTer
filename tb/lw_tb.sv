@@ -4130,6 +4130,47 @@ task fresh_cases;
 endtask
 
 `ifdef MISTER_LW_SECTOR_SLOT
+// 3.1.10: ACCEPT with no frame open. From configuration, before any BEGIN, it reads not ok and closed, and a DATA
+// store is ignored: no phantom frame of the primary's length takes it. (sec_accept_fall: the enable's fall.)
+task sec_accept_idle;
+	reg [9:0] w0;
+	begin
+		$display("-- SECTOR ACCEPT from configuration (3.1.10): no frame open, a DATA store before any BEGIN ignored");
+		rd("ACCEPT before any BEGIN: not ok, closed, nothing taken", SEC + S_ACCEPT, 32'h40000000);
+		w0 = win.sec.sector.wspec;
+		sec_data(0, pat(32'd0, 0));
+		sec_data(1, pat(32'd0, 1));
+		rd("two DATA stores before any BEGIN: still not ok, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		check("... and they entered nothing", {win.sec.sector.wspec == w0, win.sec.sector.wcom == w0}, 2'b11);
+	end
+endtask
+// 3.1.10: a frame stored whole reads ok; the enable's fall closes it, so ACCEPT reads not ok and closed again,
+// next_index 0, under that enable's end and under the next one until its BEGIN.
+task sec_accept_fall;
+	reg [31:0] v, lba;
+	begin
+		$display("-- SECTOR ACCEPT after the enable's fall (3.1.10): not ok, closed");
+		lba = 32'h00007E00;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0); settle;
+		n0 = cd_frames;
+		cd_request(lba); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, TB_FRAME);
+		rd("a frame stored whole: ACCEPT ok", SEC + S_ACCEPT, 32'h80000000 | TB_FRAME);
+		wait_frame(n0);
+		check_buf("that frame completes", lba, TB_FRAME);
+		host_end;
+		ena_rd(v);
+		check("the ID view ended the enable", v[31], 0);
+		repeat (slow(200)) @(negedge clk);
+		rd("after the enable's fall: not ok, closed, next_index 0", SEC + S_ACCEPT, 32'h40000000);
+		ena_short;
+		rd("under the next enable, before its BEGIN: still not ok, closed", SEC + S_ACCEPT, 32'h40000000);
+		cause_drain(SEC); host_end;
+	end
+endtask
+
 // SECTOR at the next program's ID view, in each state of the primary slot, with clk_sys running or stopped
 // across it. The ack completes, en_sys drops, the slot is SPI's again, and an SPI frame serves it.
 integer sx_fs = -1;     // the feeder's state in the cycle the enable fell
@@ -4311,9 +4352,61 @@ task sec_view_queued;
 		ena_take; cause_drain(SEC); host_end;
 	end
 endtask
+// 3.1.6: a save-slot READ stored in full behind the primary's last two words, with clk_sys stopped from before
+// those stores to just after the ID view. The save frame commits whole on its last word, so its link stays in DRAIN,
+// the level up, for the ~257 cycles its entries take to become visible; on restart the feeder ends the primary's
+// frame and meets slot 1's BEGIN_S inside that window. The frame in flight completes; the queued one never starts
+// (no ack, no strobe), the queue is discarded once the level falls, and its request stands for SPI.
+integer sx_win = 0;     // clk_sys edges at which the idle feeder met a BEGIN with hen_s up and the enable low
+always @(posedge clk_sys)
+	if (win.sec.sector.qv && win.sec.sector.fidle && win.sec.sector.qt == 2'd1 && win.sec.sector.hen_s && !win.en_q)
+		sx_win = sx_win + 1;
+task sec_view_close;
+	reg [31:0] v, lba;
+	reg  [6:0] l;
+	reg        ok;
+	integer a0, s0x, t, lp, w0;
+	string  w;
+	begin
+		w = "a save-slot frame committed behind the primary's last words, the ID view at once";
+		$display("-- SECTOR closing to new starts (3.1.6): %s never starts", w);
+		lba = 32'h00007D00; l = 7'h4D; lp = TB_FRAME - 2;
+		ena_short;
+		sec_wr(S_CTRL, C_EN0 | C_EN1); settle;
+		check({w, ": both slots bound"}, {blk_dn[18], save_dn[9]}, 2'b11);
+		a0 = sv1.acks; s0x = sv1.strobes; n0 = cd_frames; w0 = sx_win;
+		cd_request(lba); sv1.go(0, l); settle; cause_drain(SEC);
+		sec_wr(S_BEGIN0, lba);
+		frame_data(lba, 0, lp);
+		t = 0;
+		while (!(win.sec.sector.fs == 2'd2 && win.sec.sector.fexp == lp && !win.sec.sector.em && !win.sec.sector.qv) &&
+		       t < slow(40000)) begin @(negedge clk); t = t + 1; end
+		check({w, ": the primary's frame waits for its last two words"}, win.sec.sector.fexp, lp);
+		@(negedge clk_sys); sys_run = 0; repeat (20) @(negedge clk);
+		frame_data(lba, lp, TB_FRAME);
+		sec_wr(S_BEGIN1, {25'd0, l});
+		sv_store({25'd0, l}, 0, TB_XFRAME0);              // its last store commits it whole
+		host_end;
+		sys_run = 1;
+		ena_rd(v);
+		check({w, ": the ID view ended the enable"}, v[31], 0);
+		wait_frame(n0);
+		check_buf({w, ": the frame in flight completes whole"}, lba, TB_FRAME);
+		t = 0; while ((blk_dn[18] || blk_dn[17]) && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+		repeat (slow(2000)) @(negedge clk);
+		check({w, ": the idle feeder met slot 1's BEGIN_S with the level still up"}, sx_win - w0 > 0, 1);
+		check({w, ": no ack, no strobe: the queued frame never started"}, (sv1.acks - a0) + (sv1.strobes - s0x), 0);
+		check({w, ": the queue discarded"}, win.sec.sector.rptr == win.sec.sector.wcom, 1);
+		sv1_spi_wait(ok);
+		check({w, ": slot 1 back on SPI, its request seen by hps_io"}, ok, 1);
+		sv1_spi_serve(w, 16'h3D00);
+		ena_take; cause_drain(SEC); host_end;
+	end
+endtask
 task sec_view_cases;
 	integer sc;
 	begin
+		sec_accept_fall;
 		for (sc = 0; sc < 6; sc = sc + 1) sec_view(sc, 1'b0);
 		sec_view(1, 1'b1);
 		sec_view(3, 1'b1);
@@ -4323,6 +4416,7 @@ task sec_view_cases;
 		sec_view_save(3, 1'b1);
 		sec_view_save(4, 1'b1);
 		sec_view_queued;
+		sec_view_close;
 	end
 endtask
 `endif
@@ -4331,8 +4425,13 @@ endtask
 // The lane at the next program's ID view, with a frame open, three queued and one held mid-play by the link's
 // wait: the one in flight completes, the queued never strobe, the open one is abandoned, a link word after is
 // intact. A capture frame cut mid-play: its replies land after the enable fell and are discarded.
+// 3.1.6: clk_sys edges at which the idle player met a BEGIN with hen_s up and the enable low
+integer ln_win = 0, lw0 = 0;
+always @(posedge clk_sys)
+	if (win.lane.lane.s_idle && win.lane.lane.avail && win.lane.lane.qk[0] && win.lane.lane.hen_s && !win.en_q)
+		ln_win = ln_win + 1;
 task lane_view_cases;
-	reg [31:0] p, dr, rs;
+	reg [31:0] p, dr, rs, pc;
 	integer b0, k;
 	begin
 		$display("-- LANE at an ID view: one frame mid-play, three queued, one open");
@@ -4393,6 +4492,37 @@ task lane_view_cases;
 		check("cut capture: RSTAT under the new enable: none waiting, no drop counted", rs, {rd0, 16'd0});
 		rd("cut capture: CAUSE under the new enable: clear", LCAUSE, 32'd0);
 		check("cut capture: line 3 low under the new enable", lines[2], 0);
+
+		// 3.1.6: frame 2 queued behind frame 1, which the link's wait holds mid-play, then frame 3 of 600 words,
+		// whose END commits 602 entries at once just before the ID view: the link stays in DRAIN, its level up,
+		// while they become visible. Released, frame 1 completes (b); the idle player meets frame 2's BEGIN inside
+		// that window and must not start it (c): no strobe of 2 or 3, both popped once the level falls.
+		$display("-- LANE closing to new starts (3.1.6): the frame mid-play completes, the queued one never starts");
+		ena_short;
+		lane_count(p, dr);
+		f_set(0, 16'h001E, 4);
+		for (k = 0; k < 4; k = k + 1) fw[k] = 16'h7400 + k;
+		ioctl_wait = 1;
+		lane_send(1);
+		repeat (slow(200)) @(negedge clk);
+		check("closing: the first frame holds mid-play", lane_own, 1);
+		b0 = bus_n; lw0 = ln_win;
+		f_set(0, 16'h001E, 1); fw[0] = 16'h7500;
+		lane_send(1);                                      // frame 2, queued
+		f_set(0, 16'h0033, 600);
+		for (k = 0; k < 600; k = k + 1) fw[k] = 16'h7600 + k;
+		lane_send(1);                                      // frame 3: its END commits it whole
+		host_end;
+		@(negedge clk_sys); ioctl_wait = 0;
+		lane_wait(p + 1);
+		repeat (slow(400)) @(negedge clk);
+		check("closing (b): the frame in flight completed its strobes", bus_n - b0, 4);
+		check("closing: the idle player met frame 2's BEGIN with the level still up", ln_win - lw0 > 0, 1);
+		check("closing (c): the queued frames were popped, none strobed",
+		      {lane_own, win.lane.lane.rptr == win.lane.lane.wcom}, 2'b01);
+		lane_count(pc, dr);
+		check("closing: PLAYED counts the one frame", pc, p + 1);
+		ena_up;
 	end
 endtask
 reg [31:0] v_l, dr1_l;
@@ -5185,6 +5315,83 @@ task sv1_serve(input string what, input [31:0] l);
 		repeat (1500) @(negedge clk_sys);
 		check({what, ": slot 1's frame done"}, sv1.acks - a0, 1);
 		check({what, ": slot 1's buffer byte-exact"}, sv1_bad(l), 0);
+	end
+endtask
+
+// P1-4: ocram_tb's mount case M6 on the LW route. A save slot's core resets mid-block and asks again (a read of
+// LBA 0, then a WRITE of LBA 7) while its old frame's ack is still up. Behind lw_save_mux it sees neither that ack
+// nor its strobes; the new request crosses once the ack falls and is served by its own LBA (a WRITE by a WACK_S:
+// on this route the HPS takes its bytes from DDR). k is the slot index: 1 (sv1) or 2 (sv2, with TB_W1).
+function sx_ack(input integer k); sx_ack = (k == 1) ? hps_bus[129] : hps_bus[131]; endfunction   // the feeder's
+function sc_ack(input integer k); sc_ack = (k == 1) ? sv1_ack : sv2_ack; endfunction              // the core's
+function integer s_acks(input integer k); s_acks = (k == 1) ? sv1.acks : sv2.acks; endfunction
+function integer s_strobes(input integer k); s_strobes = (k == 1) ? sv1.strobes : sv2.strobes; endfunction
+function integer s_bad(input integer k, input [31:0] l, input integer n);
+	integer m;
+	reg [31:0] v;
+	begin
+		s_bad = 0;
+		for (m = 0; m < n; m = m + 1) begin
+			v = (k == 1) ? {sv1.ram[2*m+1], sv1.ram[2*m]} : {sv2.ram[2*m+1], sv2.ram[2*m]};
+			if (v !== pat(l, m)) s_bad = s_bad + 1;
+		end
+	end
+endfunction
+task save_restart(input integer k);
+	reg [31:0] l;
+	reg [20:0] o;                      // the slot's word block, 0x100 + 0x20k
+	integer    ph, a0, s0, t, ok, nw;
+	string     w;
+	begin
+		nw = (k == 1) ? TB_XFRAME0 : TB_XFRAME1;
+		o  = 21'h100 + 21'h20 * k;
+		for (ph = 0; ph < 2; ph = ph + 1) begin
+			w = $sformatf("P1-4 slot %0d, %s", k, ph ? "a WRITE of LBA 7" : "a read of LBA 0");
+			$display("-- %s raised again under a stale ack waits for the ack's fall", w);
+			ena_up;
+			sec_wr(S_CTRL, (k == 1) ? C_EN1 : C_EN2); settle;
+			check({w, ": bound"}, (k == 1) ? save_dn[9] : save_dn[11], 1);
+			for (t = 0; t < 512; t = t + 1) if (k == 1) sv1.ram[t] = 16'hBEEF; else sv2.ram[t] = 16'hBEEF;
+			if (k == 1) sv1.hold = 0; else sv2.hold = 0;
+			a0 = s_acks(k);
+			l = 32'h5A + ph;
+			if (k == 1) sv1.go(0, l); else sv2.go(0, l);
+			settle; cause_drain(SEC);
+			rd({w, ": the old block's request crossed"}, SEC + o + 21'h4, l);
+			sec_wr(o + 21'h8, l);                                // BEGIN_S[k], then the frame, committed whole
+			frame_data(l, 0, nw);
+			t = 0; while (!sx_ack(k) && t < slow(20000)) begin @(posedge clk_sys); t = t + 1; end
+			check({w, ": the old block's ack rose"}, sx_ack(k), 1);
+			// the core's reset: its request is low across a clk_sys edge, then the restart raises another
+			@(negedge clk_sys); if (k == 1) begin sv1.rd = 0; sv1.wr = 0; end else begin sv2.rd = 0; sv2.wr = 0; end
+			if (k == 1) sv1.go(ph, ph ? 7 : 0); else sv2.go(ph, ph ? 7 : 0);
+			s0 = s_strobes(k); ok = 1;
+			while (sx_ack(k)) begin @(posedge clk_sys); if (sc_ack(k)) ok = 0; end
+			check({w, ": the core sees no ack while the old block plays"}, ok, 1);
+			check({w, ": and no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": the old block is the one ack the core took before its reset"}, s_acks(k) - a0, 1);
+			t = 0; while (!doorbell && t < slow(5000)) begin @(negedge clk); t = t + 1; end
+			check({w, ": after the fall the new request crosses: a cause"}, doorbell, 1);
+			cause_drain(SEC);
+			rdm({w, ": RSTAT_S: offered, not answered, its direction"}, SEC + o, 32'hC0000003,
+			    ph ? 32'h80000002 : 32'h80000001);
+			rd({w, ": LBA_S: its own LBA"}, SEC + o + 21'h4, ph ? 32'd7 : 32'd0);
+			if (!ph) begin
+				sec_wr(o + 21'h8, 32'd0);
+				frame_data(32'd0, 0, nw);
+			end
+			else sec_wr(o + 21'hC, 32'd7);                     // WACK_S[k]
+			t = 0; while (s_acks(k) - a0 < 2 && t < slow(20000)) begin @(negedge clk_sys); t = t + 1; end
+			if (!ph) begin
+				check({w, ": block 0 plays, two strobes a word"}, s_strobes(k) - s0, 2 * nw);
+				check({w, ": the core holds block 0, not the old block"}, s_bad(k, 32'd0, nw), 0);
+			end
+			else check({w, ": the WACK answers it: no strobe"}, s_strobes(k) - s0, 0);
+			check({w, ": two frames in all"}, s_acks(k) - a0, 2);
+			rd({w, ": REQ idle"}, SEC + S_REQ, 32'd0);
+			sec_wr(S_CTRL, 32'h0); settle;
+			if (doorbell) cause_drain(SEC);
+		end
 	end
 endtask
 
@@ -6289,6 +6496,9 @@ initial begin
 
 	dir_cases;
 	ena_up;
+`ifdef MISTER_LW_SECTOR_SLOT
+	sec_accept_idle;
+`endif
 
 	$display("-- scratch");
 	axi_write(SCR, 32'hA5A55A5A, 4'hF);
@@ -7149,6 +7359,7 @@ initial begin
 	sec_rec_cases;
 	sec8_cases;
 	sec10_cases;
+	if (TB_SEC) begin save_restart(1); if (TB_W1) save_restart(2); end
 
 	$display("-- save slot EN off: back to hps_io, no doorbell");
 	sec_wr(S_CTRL, C_EN0); settle;

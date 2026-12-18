@@ -22,21 +22,34 @@
 // (every size, bursts to 8 beats), the core's DDRAM2 port (bursts of 8-byte words) and the scaler (16-word reads).
 //   1  before "calibrated": the bridge answers by itself (zeros, the write dropped, one event each); the scaler is
 //      served by memory A whatever core_fb says
-//   2  ready follows the calibration            3  each path alone, then each reads what another wrote
+//   2  ready follows the calibration            3  each path alone, then each reads what another wrote; a bridge
+//      access at bit 30 or 37 reads zeros, writes nothing, and counts one event
 //   4  all three together, every word checked
 //   5  a warm reboot in the middle of traffic (the shell's resets rise together, the EMIF keeps running): the master
 //      drains before its reset, the stub sees no protocol violation; forty more at random instants; then checked
 //      traffic again. 5b: the memory port stops answering and the bridge's watchdog answers in its place
 //   6  the EMIF reports a failure: fail, not ready, nothing hangs
 //   F  (TMO below 20: the calibration never comes) fail rises at the timeout and every master is still answered
-// +var=N moves the seeds and the first reboot's instant. The verdict is the last line: PASS or FAIL.
+// +var=N (0..3) moves the seeds and the first reboot's instant. Variants 4 and up are cases of their own:
+//   4  de25_vbuf_route alone (a second instance, simple A and B models): 64 words owed to B, b_ok low 17 cycles,
+//      then high: the 64 words are zeros, a read held through it is A's, owed returns to 0, then B serves again
+//   5  after 2: the EMIF's port drops (rdy_drop) at the first R beat of ram1's 128-word read, for 40 clk_axi
+//      cycles: ram1 gets all 128 words (each its own or a zero), the master's reset follows `drained`, not the
+//      drain's timeout; then fail 1, ready 0, and B never runs again once the port is back
+//   6  after 2: a warm reboot without a lock loss starts B again; then the PLL loses lock and clk_axi stops: ready
+//      and core_open fall while unlocked, fail rises; after clk_axi and the lock return (and the stub has
+//      calibrated again) B never runs and fail stays
+//   7  the status read is answered SLVERR (both status bits set) from the start: past the stub's calibration,
+//      neither calibrated nor fail; then the read is never answered (RVALID; after a new configuration, ARREADY):
+//      fail 2^16 clk_br cycles later each time
+// The verdict is the last line: PASS or FAIL.
 `timescale 1ns/1ps
 module lp4b_tb;
 parameter TMO = 28;
 parameter CAL = 3000;
-reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1;
+reg clk_br = 0, clk_axi = 0, clk_c = 0, ninit_done = 1, locked = 0, rst_br = 1, rst_ddr = 1, rst_c = 1, axi_stop = 0;
 always #10 clk_br = ~clk_br;
-always #5 clk_axi = ~clk_axi;
+always #5 if (!axi_stop) clk_axi = ~clk_axi;     // variant 6 stops it with the lock
 always #7.385 clk_c = ~clk_c;
 wire [3:0] dm, dqs, dqsn; wire [31:0] dq;
 integer errors = 0;
@@ -45,7 +58,7 @@ integer errors = 0;
 wire en, nr_ev, dead; wire [26:0] m_a; wire [7:0] m_bc, m_be; wire m_wait, m_rdv, m_rd, m_wr; wire [63:0] m_rdata, m_wdata;
 reg [3:0] awid = 0, arid = 0; reg [37:0] awaddr = 0, araddr = 0; reg [7:0] awlen = 0, arlen = 0; reg [2:0] awsize = 4, arsize = 4;
 reg [1:0] awburst = 1, arburst = 1; reg awvalid = 0, wvalid = 0, wlast = 0, bready = 0, arvalid = 0, rready = 0;
-reg [127:0] wd = 0; reg [15:0] ws = 0;
+reg [127:0] wd = 0; reg [15:0] ws = 0; reg [7:0] h2f_hi = 0;   // the bridge address's bits 37:30
 wire awready, wready, bvalid, arready, rvalid, rlast; wire [127:0] rd; wire [3:0] bid, rid; wire [1:0] bresp, rresp;
 de25_h2f_ram #(.WD(10)) bridge
 (
@@ -116,10 +129,177 @@ reg [7:0] model [0:131071];
 reg chk_on = 1; reg stop = 0;             // a reset is under way: the masters let go
 integer i, k, n, t0, var_ns = 0, sd = 1;
 
+// ---- variant 4: a second router, driven directly. B holds its answers (u_hold) and loses its queue while u_bok
+// is low, as ddr_axi4 in reset does; u_gen marks B's words by the b_ok episode that answered them.
+reg u_rst = 1, u_bok = 0, u_rd = 0, u_hold = 1; reg [27:0] u_a = 0; reg [7:0] u_bc = 16; integer u_gen = 0;
+wire u_wait, u_rdv, u_ard, u_awr, u_brd; wire [127:0] u_rdata;
+reg u_ardv = 0, u_brdv = 0; reg [127:0] u_ardata = 0, u_brdata = 0;
+function [127:0] bpat(input [27:0] a, input integer g); bpat = {32'hB0B0_0000 + g, 4'hB, a, 64'd0}; endfunction
+de25_vbuf_route route4
+(
+	.clk(clk_axi), .rst(u_rst), .core_fb(1'b1),
+	.s_address(u_a), .s_burstcount(u_bc), .s_waitrequest(u_wait), .s_readdata(u_rdata), .s_readdatavalid(u_rdv),
+	.s_read(u_rd), .s_write(1'b0),
+	.a_waitrequest(1'b0), .a_readdata(u_ardata), .a_readdatavalid(u_ardv), .a_read(u_ard), .a_write(u_awr),
+	.b_ok(u_bok), .b_waitrequest(1'b0), .b_readdata(u_brdata), .b_readdatavalid(u_brdv), .b_read(u_brd)
+);
+reg [27:0] uq_a [0:1][0:7]; reg [7:0] uq_n [0:1][0:7]; integer uq_w [0:1], uq_r [0:1], uq_i [0:1];
+initial begin uq_w[0] = 0; uq_r[0] = 0; uq_i[0] = 0; uq_w[1] = 0; uq_r[1] = 0; uq_i[1] = 0; end
+always @(posedge clk_axi) begin
+	u_ardv <= 0; u_brdv <= 0;
+	if (u_ard) begin uq_a[0][uq_w[0] & 7] <= u_a; uq_n[0][uq_w[0] & 7] <= u_bc; uq_w[0] <= uq_w[0] + 1; end
+	if (uq_r[0] != uq_w[0]) begin
+		u_ardv <= 1; u_ardata <= apat(uq_a[0][uq_r[0] & 7] + uq_i[0]);
+		if (uq_i[0] + 1 == uq_n[0][uq_r[0] & 7]) begin uq_i[0] <= 0; uq_r[0] <= uq_r[0] + 1; end else uq_i[0] <= uq_i[0] + 1;
+	end
+	if (!u_bok) begin uq_w[1] <= 0; uq_r[1] <= 0; uq_i[1] <= 0; end
+	else begin
+		if (u_brd) begin uq_a[1][uq_w[1] & 7] <= u_a; uq_n[1][uq_w[1] & 7] <= u_bc; uq_w[1] <= uq_w[1] + 1; end
+		if (!u_hold && uq_r[1] != uq_w[1]) begin
+			u_brdv <= 1; u_brdata <= bpat(uq_a[1][uq_r[1] & 7] + uq_i[1], u_gen);
+			if (uq_i[1] + 1 == uq_n[1][uq_r[1] & 7]) begin uq_i[1] <= 0; uq_r[1] <= uq_r[1] + 1; end else uq_i[1] <= uq_i[1] + 1;
+		end
+	end
+end
+reg [127:0] u_got [0:255]; integer u_n = 0;
+always @(posedge clk_axi) if (u_rdv && u_n < 256) begin u_got[u_n] <= u_rdata; u_n <= u_n + 1; end
+task u_read(input [27:0] a, input [7:0] n);
+	begin
+		@(posedge clk_axi); #1 u_a = a; u_bc = n; u_rd = 1;
+		@(posedge clk_axi); while (u_wait) @(posedge clk_axi);
+		#1 u_rd = 0;
+	end
+endtask
+task u_words(input integer upto);
+	integer w;
+	begin
+		w = 0;
+		while (u_n < upto && w < 4000) begin @(posedge clk_axi); w = w + 1; end
+		if (u_n < upto) begin errors = errors + 1; $display("4 the scaler waits: %0d of %0d words, owed %0d", u_n, upto, route4.owed); end
+	end
+endtask
+task route_unit;
+	begin
+		repeat (3) @(posedge clk_axi); #1 u_rst = 0; u_bok = 1;
+		repeat (4) @(posedge clk_axi);
+		for (k = 0; k < 4; k = k + 1) u_read(28'h100 + k * 16, 16);
+		@(posedge clk_axi);
+		if (route4.owed != 64 || !route4.side || u_n != 0) begin errors = errors + 1; $display("4 setup: owed %0d side %b words %0d", route4.owed, route4.side, u_n); end
+		// B's reset: its 64 answers are lost; b_ok is back after 17 cycles, B answering what it is asked from now on
+		#1 u_bok = 0; repeat (17) @(posedge clk_axi); #1 u_bok = 1; u_gen = 1; u_hold = 0;
+		u_read(28'h200, 16);      // presented at once: held until nothing is owed, then A's (B not re-armed)
+		u_words(80);
+		for (k = 0; k < 64 && k < u_n; k = k + 1)
+			if (u_got[k] !== 128'd0) begin errors = errors + 1; if (errors < 12) $display("4 owed word %0d: %h, expected 0", k, u_got[k]); end
+		for (k = 64; k < 80 && k < u_n; k = k + 1)
+			if (u_got[k] !== apat(28'h200 + k - 64)) begin errors = errors + 1; if (errors < 12) $display("4 held read word %0d: %h, expected A's", k - 64, u_got[k]); end
+		repeat (8) @(posedge clk_axi);
+		if (route4.owed != 0 || u_n != 80) begin errors = errors + 1; $display("4 after the drop: owed %0d, words %0d (80)", route4.owed, u_n); end
+		// a fresh read, from a cycle with no read held: B's again, this episode's data
+		u_read(28'h300, 16); u_words(96);
+		for (k = 80; k < 96 && k < u_n; k = k + 1)
+			if (u_got[k] !== bpat(28'h300 + k - 80, 1)) begin errors = errors + 1; if (errors < 12) $display("4 fresh B word %0d: %h", k - 80, u_got[k]); end
+		repeat (8) @(posedge clk_axi);
+		$display("4 router alone: words %0d, owed %0d, errors %0d", u_n, route4.owed, errors);
+		if (route4.owed != 0 || u_n != 96) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
+// ---- variant 5: the EMIF's port drops in the middle of a 128-word ram1 read
+integer v_rdv = 0, v_rise = 0, v_rise_ok = 0, v_runs = 0, vi, n_brun = 0;
+reg v_cnt = 0, v_drop = 0, rstb_d = 1, drn_seen = 0; reg [1:0] bs_d = 0; reg [63:0] v_e;
+always @(posedge clk_c) if (v_cnt && c_rdv) begin
+	for (vi = 0; vi < 8; vi = vi + 1) v_e[vi*8 +: 8] = model[((4096 + v_rdv) * 8 + vi) & 131071];
+	if (c_rdata !== 64'd0 && c_rdata !== v_e) begin
+		errors = errors + 1; if (errors < 12) $display("5 word %0d: %h, neither %h nor 0", v_rdv, c_rdata, v_e);
+	end
+	v_rdv = v_rdv + 1;
+end
+// B_DRAIN is 2, B_RUN 1: drn_seen once a drain after the drop saw drained; each rise of rst_b after the drop counts
+always @(posedge clk_axi) begin
+	rstb_d <= dut.rst_b; bs_d <= dut.bs;
+	if (v_drop && dut.bs == 2'd2 && dut.b_drained) drn_seen <= 1;
+	if (v_drop && dut.rst_b && !rstb_d) begin v_rise = v_rise + 1; if (drn_seen) v_rise_ok = v_rise_ok + 1; end
+	if (v_drop && dut.bs == 2'd1 && bs_d != 2'd1) v_runs = v_runs + 1;
+	if (dut.bs == 2'd1 && bs_d != 2'd1) n_brun = n_brun + 1;
+end
+task drop_case;
+	begin
+		core_wr(4096, 128);
+		repeat (50) @(posedge clk_c);
+		@(posedge clk_c); #1 c_a = 4096; c_bc = 128; c_rd = 1; v_cnt = 1;
+		@(posedge clk_c); while (c_wait) @(posedge clk_c);
+		#1 c_rd = 0;
+		@(posedge clk_axi); while (!dut.emif_b.s0_axi4_rvalid) @(posedge clk_axi);
+		#1 v_drop = 1; dut.emif_b.rdy_drop = 1;
+		repeat (40) @(posedge clk_axi);
+		#1 dut.emif_b.rdy_drop = 0;
+		repeat (20000) @(posedge clk_axi);
+		$display("5 port drop: ram1 words %0d, resets %0d (after drained %0d), stuck %b, fail %b ready %b, B runs %0d, viol %0d, errors %0d",
+		         v_rdv, v_rise, v_rise_ok, dut.stuck_lwx, fail, ready, v_runs, dut.emif_b.viol, errors);
+		if (v_rdv != 128 || v_rise != 1 || v_rise_ok != 1 || dut.stuck_lwx || !fail || ready || v_runs != 0 ||
+		    dut.emif_b.viol != 0) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
+// ---- variant 6: the PLL's lock
+task lock_case;
+	integer r0;
+	begin
+		r0 = n_brun;
+		rst_br = 1; rst_ddr = 1; rst_c = 1; #5000; rst_br = 0;
+		@(posedge clk_axi); #1 rst_ddr = 0; @(posedge clk_c); #1 rst_c = 0;
+		t0 = $time; while (!ready && $time - t0 < 400000) @(posedge clk_br);
+		$display("6 warm reboot: ready %b fail %b, B runs +%0d", ready, fail, n_brun - r0);
+		if (!ready || fail || n_brun != r0 + 1) errors = errors + 1;
+		#1 locked = 0; axi_stop = 1;
+		repeat (4) @(posedge clk_br);
+		$display("6 unlocked: ready %b core_open %b fail %b", ready, core_open, fail);
+		if (ready || core_open || !fail) errors = errors + 1;
+		repeat (200) @(posedge clk_br);
+		if (ready || core_open || !fail) begin errors = errors + 1; $display("  ready %b core_open %b fail %b later", ready, core_open, fail); end
+		#1 axi_stop = 0; repeat (100) @(posedge clk_axi); #1 locked = 1;
+		r0 = n_brun;
+		repeat (3 * CAL + 2000) @(posedge clk_axi);
+		$display("6 relocked: port %b, ready %b fail %b, B runs +%0d, viol %0d, errors %0d", dut.emif_b.s0_axi4_reset_n,
+		         ready, fail, n_brun - r0, dut.emif_b.viol, errors);
+		if (dut.emif_b.s0_axi4_reset_n !== 1'b1 || ready || !fail || n_brun != r0 || dut.emif_b.viol != 0) errors = errors + 1;
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
+// ---- variant 7: the status poll's response and its timeout
+task lite_case;
+	integer c0;
+	begin
+		while (dut.emif_b.s0_axi4_reset_n !== 1'b1) @(posedge clk_br);
+		repeat (2000) @(posedge clk_br);
+		$display("7 SLVERR: calibrated %b, fail %b, ready %b", dut.cal_lwx, fail, ready);
+		if (dut.cal_lwx || fail || ready) errors = errors + 1;
+		for (k = 3; k >= 2; k = k - 1) begin
+			#1 dut.emif_b.lite_mode = k; c0 = 0;
+			while (!fail && c0 < 70000) begin @(posedge clk_br); c0 = c0 + 1; end
+			$display("7 lite_mode %0d: fail after %0d clk_br cycles", k, c0);
+			if (!fail || c0 < 65536 || c0 > 65536 + 48) errors = errors + 1;
+			if (k == 3) begin
+				#1 ninit_done = 1; repeat (4) @(posedge clk_br); #1 ninit_done = 0; repeat (8) @(posedge clk_br);
+				if (fail) begin errors = errors + 1; $display("  fail not cleared by a new configuration"); end
+			end
+		end
+		if (errors == 0) $display("PASS"); else $display("FAIL");
+		$finish;
+	end
+endtask
+
 task axi_wr(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input upd);
 	reg [29:0] ba; integer b, j, lane;
 	begin
-		@(posedge clk_br); #1 awaddr = {8'h01, a}; awlen = len; awsize = size; awid = seed; awvalid = 1;
+		@(posedge clk_br); #1 awaddr = {h2f_hi, a}; awlen = len; awsize = size; awid = seed; awvalid = 1;
 		@(posedge clk_br); while (!awready && !stop) @(posedge clk_br);
 		#1 awvalid = 0;
 		ba = a;
@@ -142,7 +322,7 @@ endtask
 task axi_rd(input [29:0] a, input [7:0] len, input [2:0] size, input integer seed, input zeros);
 	reg [29:0] ba; integer b, j, lane; reg [7:0] exp;
 	begin
-		@(posedge clk_br); #1 araddr = {8'h01, a}; arlen = len; arsize = size; arid = seed; arvalid = 1;
+		@(posedge clk_br); #1 araddr = {h2f_hi, a}; arlen = len; arsize = size; arid = seed; arvalid = 1;
 		@(posedge clk_br); while (!arready && !stop) @(posedge clk_br);
 		#1 arvalid = 0; rready = 1;
 		ba = a;
@@ -254,6 +434,8 @@ endtask
 initial begin
 	if ($value$plusargs("var=%d", var_ns)) $display("variant %0d", var_ns);
 	sd = var_ns + 1; i = $urandom(sd); i = $random(sd);
+	if (var_ns == 4) route_unit;
+	if (var_ns == 7) begin #1 dut.emif_b.lite_mode = 1; end   // after the stub's own initialiser
 	for (i = 0; i < 131072; i = i + 1) model[i] = 0;
 	for (i = 0; i < 4096; i = i + 1) dut.emif_b.mem[i] = 256'd0;
 	#95 ninit_done = 0; #200 locked = 1; #100 rst_br = 0;
@@ -275,12 +457,21 @@ initial begin
 		if (errors == 0) $display("PASS"); else $display("FAIL");
 		$finish;
 	end
+	if (var_ns == 7) lite_case;
 	// 2: ready follows the calibration
 	while (!ready) @(posedge clk_br);
 	$display("2 ready at %0t, t_cal %0d, core port open %b", $time, t_cal, core_open);
+	if (var_ns == 5) drop_case;
+	if (var_ns == 6) lock_case;
 	// 3: each master alone, then each reads what another wrote
 	core_wr(4096, 8); core_rd(4096, 8);
 	axi_wr(30'h200, 3, 4, 3, 1); axi_rd(30'h200, 3, 4, 4, 0);
+	// beyond the first GiB: zeros, the writes dropped, one event each, the memory unchanged
+	n = nr_n;
+	h2f_hi = 8'h01; axi_wr(30'h200, 1, 4, 11, 0); axi_rd(30'h200, 1, 4, 12, 1);
+	h2f_hi = 8'h80; axi_wr(30'h200, 0, 4, 13, 0); axi_rd(30'h200, 0, 4, 14, 1);
+	h2f_hi = 8'h00; axi_rd(30'h200, 3, 4, 15, 0);
+	if (nr_n != n + 4) begin errors = errors + 1; $display("3 beyond 1 GiB: %0d events, expected 4", nr_n - n); end
 	axi_rd(30'd32768, 3, 4, 5, 0);                      // the core's words through the bridge
 	scal_rd(2048, 4, 1, 1);                             // and through the scaler (core_fb 1)
 	core_fb = 0; repeat (8) @(posedge clk_axi); scal_rd(2048, 4, 0, 1);    // Main's surface: A

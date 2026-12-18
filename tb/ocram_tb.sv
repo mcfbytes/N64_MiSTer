@@ -20,7 +20,8 @@
 // period, clk_100m, and a clk_sys of 50 MHz unrelated in phase. The AXI slave models the 64 KB OCRAM (a word
 // array) with a seeded latency and ready-delay distribution (or a fast one for the torture cases), and modes
 // normal, secure-refused (a non-OKAY response when AxPROT[1] = 0) and never-answer; it can also fail one chosen
-// read and one chosen write once. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
+// read (or a chosen number of reads, or every read, of one address) and one chosen write once, and hold the write or
+// the read channel's readies low. The host model runs on its own 66.7 MHz clock and stores GPO 60-600 ns apart,
 // and peeks and pokes the array as the HPS's strongly-ordered accesses.
 //
 // Two real sys/osd.v instances prove the OSD tier: osd_spi is fed only by the SPI command protocol through its
@@ -56,7 +57,10 @@
 // words, odd and even frames, the tag echoed; a capture frame held while the EVT ring lacks len + 1 words, the OSD
 // ring (and the SECTOR ring, with its tier) served meanwhile.
 // With OCRAM_TB_TWIN (arm J, plain only) the frozen pair of tb/golden/ runs beside the live one on the same bench
-// inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge.
+// inputs, and every output of the pair (OCRAM_TB_TWIN_OUTS, near the end) is compared with the gold one on every edge
+// (the AXI handshake nets outside the HPS reset's window, where P1-5 changed the live engine); cases 30, 31 and 32
+// (P1-5, 3.1.1 and 3.1.2, which the frozen pair predates) and 22 (the DIAG freeze, whose crossing 3.1.17 moved by
+// clk_sys edges) do not run there.
 
 `timescale 1ns/1ps
 `default_nettype none
@@ -528,6 +532,9 @@ integer mode = M_NORMAL;
 reg     fast_lat = 1'b0;               // the torture cases: a short latency and no ready delays
 reg     inj_rd_en = 0, inj_wr_en = 0;
 reg [15:0] inj_rd_addr = 0, inj_wr_addr = 0;
+integer inj_rd_cnt = 0;       // the read injection fails this many reads of its address (0 or 1: once; -1: every one)
+// case 30 (P1-5): the write channel's readies (hold_w) or the read channel's (hold_r) held low, the rest normal
+reg     hold_w = 0, hold_r = 0;
 // the SECTOR cases' stalls: the next write of the data word stall_wd, or the next read of stall_ra, waits stall_n
 reg     stall_w_en = 0, stall_r_en = 0, stall_on = 0;
 reg [31:0] stall_wd = 0;
@@ -577,8 +584,8 @@ reg         werr_q = 0;
 reg         bvalid_r = 0;
 reg  [1:0]  bresp_r = 0;
 
-assign awready = (mode != M_NEVER) && (wst == WS_IDLE) && !aw_seen && (awdly == 0);
-assign wready  = (mode != M_NEVER) && (wst == WS_IDLE) && !w_seen && (wdly == 0);
+assign awready = (mode != M_NEVER) && !hold_w && (wst == WS_IDLE) && !aw_seen && (awdly == 0);
+assign wready  = (mode != M_NEVER) && !hold_w && (wst == WS_IDLE) && !w_seen && (wdly == 0);
 assign bid     = 8'd0;
 assign bresp   = bresp_r;
 assign bvalid  = bvalid_r;
@@ -648,7 +655,7 @@ reg         rerr_q = 0;
 reg         rvalid_r = 0;
 reg  [1:0]  rresp_r = 0;
 
-assign arready = (mode != M_NEVER) && (rst == RS_IDLE) && (ardy == 0);
+assign arready = (mode != M_NEVER) && !hold_r && (rst == RS_IDLE) && (ardy == 0);
 assign rid     = 8'd0;
 assign rdata   = rdata_r;
 assign rresp   = rresp_r;
@@ -666,7 +673,10 @@ always @(posedge clk) begin
 		rdata_r <= mem[araddr[15:2]];
 		rerr_q  <= (mode == M_SECURE_REFUSE && arprot[1] == 1'b0) ||
 		           (inj_rd_en && (araddr[15:0] == inj_rd_addr));
-		if (inj_rd_en && (araddr[15:0] == inj_rd_addr)) inj_rd_en <= 1'b0;
+		if (inj_rd_en && (araddr[15:0] == inj_rd_addr)) begin
+			if (inj_rd_cnt > 1) inj_rd_cnt <= inj_rd_cnt - 1;
+			else if (inj_rd_cnt >= 0) inj_rd_en <= 1'b0;
+		end
 		rlat <= lat_pick();
 		if (stall_r_en && araddr[15:0] == stall_ra) begin rlat <= stall_n; stall_r_en <= 1'b0; stall_on <= 1'b1; end
 		ardy <= rdy_pick();
@@ -732,7 +742,8 @@ task reset_floor;
 	begin
 		mode = M_NORMAL;
 		fast_lat = 1'b0;
-		inj_rd_en = 0; inj_wr_en = 0;
+		inj_rd_en = 0; inj_wr_en = 0; inj_rd_cnt = 0;
+		hold_w = 0; hold_r = 0;
 		gpo_reg = GPO_IO;
 		repeat (8) @(posedge clk);
 		hps_rst_n = 0;
@@ -973,6 +984,11 @@ integer m_deepest = 0;
 integer rq_published = 0;    // REQUEST records whose head store was seen
 integer bind_published = 0, mrq_published = 0, wr_published = 0;   // BIND, mount REQUEST and WRITE records
 reg     bind_owed = 0;        // a C_BIND store outside a hello whose BIND record has not begun
+integer cbind_st = 0;         // C_BIND stores started (3.1.1: a failed one is made again)
+// 3.1.1: an EVT header or payload store answered non-OKAY did not land; the next EVT store is that store again
+reg        ev_rt = 0;
+reg [15:0] ev_rt_off = 0;
+reg [31:0] ev_rt_dat = 0;
 reg [7:0] bind_val = 0;       // that store's C_BIND[7:0]
 reg     wr_ack_at_pub = 0;    // a mount slot's ack was up at the last WRITE's head store
 integer wtakes = 0;           // WRITE words the master has taken
@@ -1071,10 +1087,12 @@ endtask
 
 always @(posedge clk) begin
 	integer lat, b, gap, hi;
+	reg rt_now;
 	cyc = cyc + 1;
 	if (!hps_rst_n) begin
 		rst_grace = 5'd16;
 		w_out = 0; r_out = 0;
+		ev_rt = 0;
 	end
 	else if (rst_grace != 0) rst_grace = rst_grace - 1;
 
@@ -1168,6 +1186,13 @@ always @(posedge clk) begin
 			m_wr_hist[bin_of(lat)] = m_wr_hist[bin_of(lat)] + 1;
 		end
 		if (w_off_q == C_HELLO && w_data_q == C_HELLO_STOP) m_term = m_term + 1;
+		// a store answered non-OKAY did not land (3.1.1): a failed C_BIND store owes no BIND record, and a failed
+		// EVT header or payload store leaves its record, to be made again as the next EVT store
+		if (bresp != 2'b00 && w_off_q == C_BIND) bind_owed = 0;
+		if (bresp != 2'b00 && in_evt(w_off_q)) begin
+			ev_rt = 1; ev_rt_off = w_off_q; ev_rt_dat = w_data_q;
+			if (rec_writes > 0) rec_writes = rec_writes - 1;
+		end
 		if (w_off_q == C_HELLO && w_data_q[31:16] == 16'h4F43 && w_data_q[15:0] != 16'd0)
 			m_hello = m_hello + 1;
 	end
@@ -1213,7 +1238,7 @@ always @(posedge clk) begin
 		m_rd_err = 0; m_wr_err = 0;
 		for (b = 0; b < 16; b = b + 1) begin m_rd_hist[b] = 0; m_wr_hist[b] = 0; end
 		m_deepest = 0; tail_seen = 0;
-		pub_words = 0; pub_head = 0; rec_writes = 0;
+		pub_words = 0; pub_head = 0; rec_writes = 0; ev_rt = 0;
 		mark_started = 0; mark_published = 0; verdict_started = 0; verdict_published = 0;
 		mark_consumed = 0;
 		bind_owed = 0;
@@ -1221,6 +1246,7 @@ always @(posedge clk) begin
 	if (dut.stopped_q) bind_owed = 0;            // a stopped EVT ring owes no record
 	if (dut.m_wtake) wtakes = wtakes + 1;
 
+	if (awvalid && !awv_d && awaddr[15:0] == C_BIND) cbind_st = cbind_st + 1;
 	// every C_BIND store outside a hello is followed by its BIND record before any other record
 	if (SEC_B && awvalid && !awv_d && awaddr[15:0] == C_BIND && !in_hello) begin
 		// (a record the EVT ring's fault abandoned stays half-written in the monitor's count)
@@ -1237,10 +1263,15 @@ always @(posedge clk) begin
 	// the event-ring accounting from the stores the master makes
 	if (awvalid && !awv_d) begin
 		if (in_evt(awaddr[15:0])) begin
+			// a store made again after a non-OKAY answer is that store: same place, same word, no new header
+			rt_now = ev_rt;
+			if (ev_rt && (awaddr[15:0] !== ev_rt_off || wdata !== ev_rt_dat))
+				merr("the EVT store after a failed one is not that store again");
+			ev_rt = 0;
 			// this record's next 16-bit index; every EVT write is in the record being written, in its place,
 			// and never over a word the host has not consumed
 			b = (pub_words + rec_writes) & 16'hFFFF;
-			if (rec_writes == 0) begin
+			if (rec_writes == 0 && !rt_now) begin
 				rec_len_m = wdata[15:0];
 				rec_kind_m = wdata[31:24];
 				rec_arg_m = wdata[23:16];
@@ -1307,6 +1338,7 @@ always @(posedge clk) begin
 			rec_writes = rec_writes + 1;
 		end
 		if (awaddr[15:0] == C_IDX3) begin
+			if (ev_rt) merr("the head stored while a failed EVT store is owed again");
 			if (rec_writes > 0) begin
 				if (rec_writes !== 1 + rec_len_m) merr("the head stored before the record's last word");
 				if (wdata[15:0] !== ((pub_words + rec_writes) & 16'hFFFF)) merr("the published head");
@@ -2037,6 +2069,66 @@ task case14;
 	end
 endtask
 
+// 30. P1-5: the bridge (the slave model) leaves its reset before the master's hrst_fall, while a write (then a read)
+// waits with no part of it taken. The engine holds it off the bus while hrst_q (and in hrst_fall's cycle), drops it
+// at hrst_fall, and no B or R is left for it; the next transaction completes. Before the fix the slave took the
+// AW and W (the AR) while hrst_q, the master dropped the transaction at hrst_fall, and its B (R) was orphaned: the
+// slave held it with no ready, and the next write (read) never started.
+integer hs_rst = 0, drops = 0;
+always @(posedge clk) begin
+	if ((dut.hrst_q === 1'b1 || dut.hrst_fall === 1'b1) &&
+	    ((awvalid && awready) || (wvalid && wready) || (arvalid && arready))) hs_rst = hs_rst + 1;
+	if (dut.drop_q === 1'b1) drops = drops + 1;
+end
+task case30;
+	integer ph, h0, d0;
+	begin
+		for (ph = 0; ph < 2; ph = ph + 1) begin
+			$display("-- P1-5: the slave out of reset before hrst_fall, a %s waiting with nothing taken: held, dropped",
+			         ph ? "read" : "write");
+			reset_floor;
+			zero_page;
+			poke(H_LINE, 32'd0); poke(H_IDX3, 32'd0);
+			if (ph) begin
+				run_edge(0, 0); wait_armed(1000, ok);
+				check("P1-5 read: the RUN edge arms", ok, 1);
+				hold_r = 1;                              // the next poll read waits for ARREADY
+			end
+			else begin
+				hold_w = 1;                              // the store after the boot read waits for AWREADY, WREADY
+				run_edge(0, 0);
+			end
+			ok = 0; i = 0;
+			while (!ok && i < 20000) begin
+				@(posedge clk); i = i + 1;
+				if ((ph ? dut.arvalid : dut.awvalid) === 1'b1) ok = 1;
+			end
+			check($sformatf("P1-5 %s: it waits with no part taken", ph ? "read" : "write"),
+			      ok && (ph ? dut.axi.ar_pend : (dut.axi.aw_pend && dut.axi.w_pend)), 1);
+			// its response, if the slave takes it, comes 64 cycles later: after hrst_fall, as an orphan would
+			if (ph) begin stall_ra = araddr[15:0]; stall_n = 64; stall_r_en = 1; end
+			else begin stall_wd = wdata; stall_n = 64; stall_w_en = 1; end
+			h0 = hs_rst; d0 = drops;
+			@(negedge clk); hps_rst_n = 0;
+			wait (dut.hrst_q === 1'b1);
+			repeat (8) @(negedge clk);
+			hps_rst_n = 1; hold_w = 0; hold_r = 0;      // the slave leaves its reset, ready, while hrst_q is high
+			wait (dut.hrst_q === 1'b0);
+			repeat (200) @(negedge clk);
+			check("P1-5: no AW, W or AR handshake while the master sees the HPS reset", hs_rst - h0, 0);
+			check("P1-5: the waiting transaction is dropped at hrst_fall", drops - d0, 1);
+			check("P1-5: the engine is idle after it", dut.axi.est, 0);
+			check("P1-5: no B or R is owed to the master (the slave holds none)",
+			      {bvalid, rvalid, wst != WS_IDLE, rst != RS_IDLE}, 4'b0000);
+			stall_w_en = 0; stall_r_en = 0; stall_n = 3000;
+			zero_page;
+			poke(H_LINE, 32'd0); poke(H_IDX3, 32'd0);
+			run_edge(0, 0); wait_armed(1000, ok);
+			check("P1-5: the next transactions complete: a new RUN edge arms", ok, 1);
+		end
+	end
+endtask
+
 ////////////////////////////  the OSD tier cases  ///////////////////////////
 
 task check_hello_word(input integer i, input [15:0] a, input [31:0] d);
@@ -2216,6 +2308,118 @@ task case28;
 		osd_compare(bad);
 		check("osd B's buffer equals osd A's, byte for byte", bad, 0);
 		peek(C_STATE, v); check("an error response is not a fault", {v[10], v[18]}, 2'b00);
+	end
+endtask
+
+// 31. 3.1.1: a store answered SLVERR is made again, not committed. A C_BIND store is owed again and lands (with
+// the SECTOR tier, its one BIND record follows the store that lands); a REQUEST's header store (SECTOR) is made again
+// before the record's other stores, the record is published once, and the head never points at a header that did
+// not land (the header's place holds a word of no known kind until the store lands). Before the fix the failed
+// C_BIND store was not made again, and the REQUEST was published over its unwritten header.
+task case31;
+	integer s0, b0, p0, n0, a0, k;
+	reg [15:0] ha;
+	begin
+		$display("-- 3.1.1: a C_BIND store answered SLVERR is made again and lands");
+		reset_floor;
+		start_session(0, 0, 0, 16'h0A31, ok);
+		s0 = cbind_st; b0 = bind_published;
+		inj_wr_addr = C_BIND; inj_wr_en = 1;
+		poke(H_BIND, 32'h0000_0800);
+		wait_word(C_BIND, 32'h0000_0800, 2000, ok);
+		check("3.1.1: C_BIND bit 11 is stored past the SLVERR", ok, 1);
+		check("3.1.1: the injected SLVERR was answered", inj_wr_en, 0);
+		check("3.1.1: the failed C_BIND store is made again", cbind_st - s0 >= 2, 1);
+		if (SEC_B) begin
+			repeat (8 << POLLC) @(posedge clk);
+			check("3.1.1: one BIND record, after the store that landed", bind_published - b0, 1);
+		end
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+		$display("-- 3.1.1: a REQUEST's header store answered SLVERR: made again, published once, never unwritten");
+		sec_session(16'h0A32, 0);
+		ok = 0; i = 0;
+		while (!ok && i < 200000) begin                 // the bind's BIND record written and taken
+			rq_drain; @(posedge clk); i = i + 1;
+			if (!dut.w_act && !dut.brec_pend && !dut.bind_pend) ok = 1;
+		end
+		check("3.1.1: the EVT ring is idle before the request", ok, 1);
+		ha = EVT_BASE + ((dut.w_head & (EVT_WORDS - 1)) << 2);
+		poke(ha, 32'hDEAD_BEEF);                        // the next header's place: no known kind until it lands
+		p0 = rq_published; n0 = rq_n;
+		tl_n = 0; tl_on = 1;
+		inj_wr_addr = ha; inj_wr_en = 1;
+		core_ask(32'd3111);
+		rq_wait(n0, 2000, ok);
+		tl_on = 0;
+		check("3.1.1: the REQUEST is taken, its header as written", ok, 1);
+		check("3.1.1: its LBA", rq_lba_log[n0], 32'd3111);
+		check("3.1.1: the injected SLVERR was answered", inj_wr_en, 0);
+		check("3.1.1: the REQUEST is published once", rq_published - p0, 1);
+		a0 = 0;
+		for (k = 0; k < tl_n; k = k + 1) if (tl_we[k] && tl_off[k] == ha) a0 = a0 + 1;
+		check("3.1.1: its header is stored twice, the failed store and the one made again", a0, 2);
+		core_drop;
+`endif
+	end
+endtask
+
+// 32. 3.1.2: a ring word whose reads keep failing. Seven SLVERRs in a row on one payload word are each tried again
+// and the row lands with no fault; a word that fails every read stops the OSD ring at its eighth SLVERR in a row,
+// C_STATE bit 10 is stored, the row's tail is not, and the next hello clears it. Before the fix the walker read the
+// word again forever: no fault, and no other ring served.
+task case32;
+	integer e0;
+	begin
+		$display("-- 3.1.2: seven SLVERRs in a row are tried again; a word that always fails faults its ring");
+		reset_floor;
+		osd_clear;
+		start_session(0, 0, 0, 16'h0A32, ok);
+		osd_bind_now(16'h0A32, ok);
+		make_row(0); make_row(1);
+		spi_row(0);
+		osd_head = 0;
+		e0 = m_rd_err;
+		inj_rd_addr = OSD_BASE + ((5 & (OSD_WORDS - 1)) << 2); inj_rd_cnt = 7; inj_rd_en = 1;
+		osd_publish_row(0);
+		osd_publish;
+		osd_wait_tail(65, 10000, ok);
+		check("3.1.2: the row lands past seven SLVERRs in a row", ok, 1);
+		check("3.1.2: the injection is spent", inj_rd_en, 0);
+		check("3.1.2: the monitor saw the seven read errors", m_rd_err - e0, 7);
+		peek(C_STATE, v); check("3.1.2: seven in a row is not a fault", v[10], 0);
+		// row 1's fifth payload word fails every read
+		e0 = m_rd_err;
+		inj_rd_addr = OSD_BASE + (((osd_head + 5) & (OSD_WORDS - 1)) << 2); inj_rd_cnt = -1; inj_rd_en = 1;
+		osd_publish_row(1);
+		osd_publish;
+		ok = 0; i = 0;
+		while (!ok && i < 100000) begin
+			@(posedge clk); i = i + 1;
+			peek(C_STATE, v);
+			if (v[10] === 1'b1) ok = 1;
+		end
+		check("3.1.2: C_STATE bit 10 is stored", ok, 1);
+		repeat (2000) @(posedge clk);
+		check("3.1.2: the ring faulted at the eighth SLVERR in a row, and read the word no more", m_rd_err - e0, 8);
+		peek(C_IDX2, v); check("3.1.2: the failing row's tail is not stored", v[15:0], 16'd65);
+		inj_rd_en = 0; inj_rd_cnt = 0;
+		// the next hello clears it and rows draw again
+		poke(H_HELLO, 32'd0);
+		wait_armed(1000, ok);
+		osd_clear;
+		osd_head = 0;
+		poke(H_IDX2, 32'd0);
+		poke(H_BIND, 32'h0000_0800);
+		poke(H_HELLO, {16'h4F43, 16'h0A33});
+		wait_echo(16'h0A33, 1000, ok);
+		peek(C_STATE, v); check("3.1.2: the new hello clears the fault bit", v[10], 0);
+		spi_row(1);
+		osd_publish_row(1);
+		osd_publish;
+		osd_wait_tail(65, 10000, ok);
+		check("3.1.2: a row draws after the new hello", ok, 1);
+		osd_compare(bad);
+		check("3.1.2: osd B's buffer equals osd A's after the fault", bad, 0);
 	end
 endtask
 
@@ -4017,6 +4221,64 @@ task mnt_case5;
 		core_drop;
 	end
 endtask
+
+// M7 (3.1.4). A second ocram_mnt_wr, driven by the bench alone: the full bench cannot put the two lw_xfer arrivals in
+// one cycle. A request landing (land) in the cycle of its slot's WRITE done (the refusal answer, the end token's
+// answer) wins: the slot's WRITE is not over (w_done 0), so the WRITE of the record that landed is not masked.
+reg        mt_hello = 1'b0, mt_live = 1'b0, mt_go = 1'b0, mt_dv = 1'b0, mt_stop = 1'b0;
+reg  [1:0] mt_slot = 2'd1, mt_dc = 2'd0, mt_land = 2'd0;
+wire [1:0] mt_done;
+ocram_mnt_wr mw_t
+(
+	.clk(clk), .s_hello(mt_hello), .s_live(mt_live), .go(mt_go), .slot(mt_slot), .lba(32'h0000_0D70), .mn(11'd128),
+	.k(14'd0), .fwd_busy(1'b0), .done_v(mt_dv), .done_c(mt_dc), .evt_stop(mt_stop), .m_start(1'b0), .m_wtake(1'b0),
+	.m_pub(1'b0), .land(mt_land),
+	.x_go(), .x_d(), .x_out(), .k_zero(), .k_step(), .fin(), .job(), .post(), .have(), .w_done(mt_done)
+);
+task mnt_case7;
+	begin
+		$display("-- mount M7: a record landing in the cycle of its slot's WRITE done wins: that WRITE is not masked");
+		@(negedge clk); mt_hello = 1'b1; mt_live = 1'b1;
+		@(negedge clk); mt_hello = 1'b0;
+		// the refusal answer: slot 1's head refused (no request) in the cycle slot 1's next record lands
+		mt_slot = 2'd1; mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;                              // M_HGO; the cell is free
+		@(negedge clk);
+		check("M7: slot 1's head is out (M_ANS)", mw_t.ms, 2);
+		mt_dv = 1'b1; mt_dc = 2'd3; mt_land = 2'b01;
+		@(negedge clk); mt_dv = 1'b0; mt_land = 2'b00;
+		check("M7: the refusal answer ends the WRITE", mw_t.ms, 0);
+		check("M7: slot 1's record landed with the refusal: its WRITE is not over", mt_done, 2'b00);
+		// the same answer with no record landing: over until one lands
+		mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;
+		@(negedge clk);
+		mt_dv = 1'b1; mt_dc = 2'd3;
+		@(negedge clk); mt_dv = 1'b0;
+		check("M7: a refusal with no record landing: slot 1's WRITE is over", mt_done, 2'b01);
+		mt_land = 2'b01;
+		@(negedge clk); mt_land = 2'b00;
+		check("M7: then a record landing clears it", mt_done, 2'b00);
+		// the end token's answer: slot 2's head accepted, the EVT ring's stop at the first word's answer, then the end
+		// token's answer in the cycle slot 2's next record lands
+		mt_slot = 2'd2; mt_go = 1'b1;
+		@(negedge clk); mt_go = 1'b0;
+		@(negedge clk);
+		mt_dv = 1'b1; mt_dc = 2'd1;                                // A_ACCEPT: M_TOK
+		@(negedge clk); mt_dv = 1'b0;
+		@(negedge clk);                                            // the token launched: M_WD
+		check("M7: slot 2's first token is out (M_WD)", mw_t.ms, 4);
+		mt_dv = 1'b1; mt_dc = 2'd0; mt_stop = 1'b1;               // its answer with the stop: the end token next
+		@(negedge clk); mt_dv = 1'b0; mt_stop = 1'b0;
+		@(negedge clk);
+		check("M7: slot 2's end token is out", {mw_t.ms, mw_t.m_end}, {3'd4, 1'b1});
+		mt_dv = 1'b1; mt_land = 2'b10;
+		@(negedge clk); mt_dv = 1'b0; mt_land = 2'b00;
+		check("M7: the end token's answer ends the WRITE", mw_t.ms, 0);
+		check("M7: slot 2's record landed with the end token's answer: its WRITE is not over", mt_done, 2'b00);
+		mt_live = 1'b0;
+	end
+endtask
 `endif
 
 // 26. an HPS reset in the middle of a row
@@ -5073,17 +5335,26 @@ initial begin
 	case13;
 `endif
 	case14;
+`ifndef OCRAM_TB_TWIN
+	case30;
+`endif
 	case15;
 	case16;
 	case17;
 	case28;
 	case29;
+`ifndef OCRAM_TB_TWIN
+	case31;
+	case32;
+`endif
 	case18;
 	case19;
 	case20;
 	case21;
 `ifdef MISTER_OCRAM_DIAG
+`ifndef OCRAM_TB_TWIN
 	case22;
+`endif
 	case23;
 	case24;
 	case25;
@@ -5121,6 +5392,7 @@ initial begin
 	mnt_case4;
 	mnt_case5;
 	mnt_case6;
+	mnt_case7;
 `endif
 `ifdef MISTER_OCRAM_FIO
 	fio_case1;
@@ -5285,6 +5557,11 @@ task tw_report(input string n, input [63:0] l, input [63:0] g);
 	end
 endtask
 `define OCRAM_TB_TW(N, L, G) if ((L) !== (G)) tw_report(N, L, G);
+// P1-5 (after the freeze): while the HPS reset is seen (the live engine's hold: hrst_q, or hrst_fall's cycle) the
+// live engine holds a transaction no part of which was taken off the bus, and the frozen one does not, so the two
+// may differ there in the valids and in which response state they wait; both drop it at hrst_fall. The handshake
+// nets are compared outside that window (tw_hs), every other output on every edge.
+wire tw_hs = !dut.axi.hold;
 // The pair's boundary, {name, live, gold}: the AXI master's outputs, present, the EVT line and the mark line; the OSD
 // writer; the SECTOR feeder's and the mount slots' nets; the download player's link nets; the events port's take.
 `define OCRAM_TB_TWIN_OUTS \
@@ -5294,16 +5571,16 @@ endtask
 	`OCRAM_TB_TW("awlen", awlen, tw_awlen) `OCRAM_TB_TW("awsize", awsize, tw_awsize) \
 	`OCRAM_TB_TW("awburst", awburst, tw_awburst) `OCRAM_TB_TW("awlock", awlock, tw_awlock) \
 	`OCRAM_TB_TW("awcache", awcache, tw_awcache) `OCRAM_TB_TW("awprot", awprot, tw_awprot) \
-	`OCRAM_TB_TW("awuser", awuser, tw_awuser) `OCRAM_TB_TW("awvalid", awvalid, tw_awvalid) \
+	`OCRAM_TB_TW("awuser", awuser, tw_awuser) `OCRAM_TB_TW("awvalid", awvalid & tw_hs, tw_awvalid & tw_hs) \
 	`OCRAM_TB_TW("wid", wid, tw_wid) `OCRAM_TB_TW("wdata", wdata, tw_wdata) `OCRAM_TB_TW("wstrb", wstrb, tw_wstrb) \
-	`OCRAM_TB_TW("wlast", wlast, tw_wlast) `OCRAM_TB_TW("wvalid", wvalid, tw_wvalid) \
-	`OCRAM_TB_TW("bready", bready, tw_bready) \
+	`OCRAM_TB_TW("wlast", wlast, tw_wlast) `OCRAM_TB_TW("wvalid", wvalid & tw_hs, tw_wvalid & tw_hs) \
+	`OCRAM_TB_TW("bready", bready & tw_hs, tw_bready & tw_hs) \
 	`OCRAM_TB_TW("arid", arid, tw_arid) `OCRAM_TB_TW("araddr", araddr, tw_araddr) \
 	`OCRAM_TB_TW("arlen", arlen, tw_arlen) `OCRAM_TB_TW("arsize", arsize, tw_arsize) \
 	`OCRAM_TB_TW("arburst", arburst, tw_arburst) `OCRAM_TB_TW("arlock", arlock, tw_arlock) \
 	`OCRAM_TB_TW("arcache", arcache, tw_arcache) `OCRAM_TB_TW("arprot", arprot, tw_arprot) \
-	`OCRAM_TB_TW("aruser", aruser, tw_aruser) `OCRAM_TB_TW("arvalid", arvalid, tw_arvalid) \
-	`OCRAM_TB_TW("rready", rready, tw_rready) \
+	`OCRAM_TB_TW("aruser", aruser, tw_aruser) `OCRAM_TB_TW("arvalid", arvalid & tw_hs, tw_arvalid & tw_hs) \
+	`OCRAM_TB_TW("rready", rready & tw_hs, tw_rready & tw_hs) \
 	`OCRAM_TB_TW("the OSD writer's we", ocram_we, tw_we) `OCRAM_TB_TW("the OSD writer's addr", ocram_addr, tw_addr) \
 	`OCRAM_TB_TW("the OSD writer's dbyte", ocram_byte, tw_dbyte) \
 	`OCRAM_TB_TW("x_en", x_en, tw_x_en) `OCRAM_TB_TW("x_ack", x_ack, tw_x_ack) `OCRAM_TB_TW("x_wr", x_wr, tw_x_wr) \
