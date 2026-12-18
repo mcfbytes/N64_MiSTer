@@ -742,9 +742,12 @@ assign dds_busy = DDRAM_BUSY;  assign dds_dout = DDRAM_DOUT;         assign dds_
 n64top 
 #(
 `ifdef MISTER_DE25
-   .DE25_ERRBITS(1'b1),
-`endif
+   // Quartus Pro maps a value to a std_logic generic by enumeration position ('U' 0, 'X' 1, '0' 2, '1' 3)
+   .DE25_ERRBITS(3),
+   .use2Xclock(3)
+`else
    .use2Xclock(1'b1)
+`endif
 )
 n64top
 (
