@@ -193,3 +193,31 @@ aligned edge ... not looked at until the first fit"). The DE10 has no such path 
   a real single-cycle path.
 - Taken (owner, 2026-12-18): the cascade from `clk_1x`, `de25/vid_casc` `0 229 6 49` (`pll-search.py --ref 62.5`:
   48.681973 MHz, +3.18 ppm). Fit 4 shows whether the 0.740 ns follows the reference.
+
+## Debug status word (2026-12-18)
+
+Board run of fit 4: black picture, no error bits, FPS 00. The shell reads calibrated, released, RUN set, so the start
+stalls in the core. `N64_DE25_DBGSTAT` (commented in the qsf, never in a release) puts a live word on the error
+overlay: forced on, never cleared by reset, eight hex digits, leftmost = bits 31:28.
+
+| Digit (from left) | Bits | Field |
+|---|---|---|
+| 1 | 31:28 | count of savestates' `rdram_done` acks, mod 16 (moves while the reset or load pass runs) |
+| 2 | 27 | `dds_busy` (the split's master side) |
+| 2 | 26 | shell `RESET` |
+| 2 | 25 | all PLLs locked |
+| 2 | 24 | `cart_loaded` |
+| 3-4 | 23:16 | savestates `RAMAddrNext[20:13]` (copy and clear progress: 0x00 to about 0x81) |
+| 5 | 15 | `dda_busy` (port A as the split sees it: the posted-write FIFO full, or a read held) |
+| 5 | 14:12 | DDR3Mux state: 0 IDLE, 1 WAITREAD, 2 READAGAIN, 3 WAITSLOW, 4 RSPFIFO |
+| 6 | 11 | 0 |
+| 6 | 10 | `DDRAM_BUSY` |
+| 6 | 9 | `DDRAM2_BUSY` |
+| 6 | 8 | `sdrammux_idle` |
+| 7 | 7 | n64top `reset` (`reset_or`) |
+| 7 | 6 | `romcopy_active` |
+| 7 | 5 | `savestate_pause` |
+| 7-8 | 4:0 | savestates state (bit 4 is digit 7's lowest bit): 0 IDLE, 1 ROMCOPY_REQUEST, 2 ROMCOPY_READ, 3 SOFTRESET_START, 4 WAITPAUSE, 5 WAITIDLE, 6 SAVE_WAITSETTLE, 7 SAVESIZEAMOUNT, 8 LOAD_WAITSETTLE, 9 LOAD_HEADERAMOUNTCHECK, 10 LOADMEMORY_NEXT, 11 LOADMEMORY_READ, 12 LOADMEMORY_WRITE_RDRAM, 13 LOADMEMORY_WRITE_NEXT, 14 RESETTING, 15 INITRAMSIZE1, 16 INITRAMSIZE2 |
+
+A healthy start ends in state 0 with `savestate_pause` 0. Take two screenshots a few seconds apart: a state that holds
+with digits 1 and 3-4 frozen is the wait that never ends.

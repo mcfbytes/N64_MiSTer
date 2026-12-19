@@ -116,7 +116,8 @@ entity DDR3Mux is
       PIfifo_empty     : out std_logic;
 
       VIFBfifo_Din     : in  std_logic_vector(87 downto 0); -- 64bit data + 24 bit address
-      VIFBfifo_Wr      : in  std_logic     
+      VIFBfifo_Wr      : in  std_logic;
+      dbg_state        : out unsigned(2 downto 0)  -- DE25 debug overlay (N64_DE25_DBGSTAT)
    );
 end entity;
 
@@ -184,6 +185,8 @@ architecture arch of DDR3Mux is
    signal clk1x_captureNext : std_logic := '0';
 
 begin 
+
+   dbg_state <= to_unsigned(tddr3State'pos(ddr3State), 3);
 
    ddr3_ADDR(28 downto 25) <= "0011";
    

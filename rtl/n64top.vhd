@@ -12,7 +12,8 @@ entity n64top is
    (
       use2Xclock              : std_logic;
       is_simu                 : std_logic := '0';
-      DE25_ERRBITS            : std_logic := '0'
+      DE25_ERRBITS            : std_logic := '0';
+      DE25_DBGSTAT            : std_logic := '0'   -- the error overlay shows a live status word instead
    ); 
    port  
    (  
@@ -26,6 +27,7 @@ entity n64top is
       errorCodesOn            : in  std_logic;
       fpscountOn              : in  std_logic;
       pll_unlocked            : in  std_logic := '0';
+      dbg_ext                 : in  std_logic_vector(7 downto 0) := (others => '0');
       
       ISPAL                   : in  std_logic;
       FIXEDBLANKS             : in  std_logic;
@@ -222,6 +224,12 @@ architecture arch of n64top is
    
    -- error codes
    signal errorEna               : std_logic;
+   signal errorEnaShow           : std_logic;
+   signal errorShow              : unsigned(31 downto 0);
+   signal dbgWord                : unsigned(31 downto 0);
+   signal dbg_ss_state           : unsigned(4 downto 0);
+   signal dbg_ss_addr            : unsigned(7 downto 0);
+   signal dbg_ddr_state          : unsigned(2 downto 0);
    signal errorCode              : unsigned(31 downto 0) := (others => '0');
    
    signal errorMEMMUX            : std_logic;
@@ -632,6 +640,25 @@ begin
          end if;
       end if;
    end process;
+
+   -- DE25_DBGSTAT: the overlay, forced on, shows a status word that no reset clears (ROUTEA-NOTES "Debug status word")
+   errorEnaShow <= errorEna  when DE25_DBGSTAT = '0' else '1';
+   errorShow    <= errorCode when DE25_DBGSTAT = '0' else dbgWord;
+   gDbg0: if DE25_DBGSTAT = '0' generate
+      dbgWord <= (others => '0');
+   end generate;
+   gDbg1: if DE25_DBGSTAT = '1' generate
+      signal ackcount : unsigned(3 downto 0) := (others => '0');
+   begin
+      process (clk1x)
+      begin
+         if rising_edge(clk1x) then
+            if (rdram_done(DDR3MUX_SS) = '1') then ackcount <= ackcount + 1; end if;
+            dbgWord <= ackcount & unsigned(dbg_ext(3 downto 0)) & dbg_ss_addr & dbg_ext(4) & dbg_ddr_state & '0' &
+                       dbg_ext(6) & dbg_ext(5) & sdrammux_idle & reset & romcopy_active & savestate_pause & dbg_ss_state;
+         end if;
+      end process;
+   end generate;
    
    -- submodules
    
@@ -882,8 +909,8 @@ begin
       VI_7BITPERCOLOR      => VI_7BITPERCOLOR,
       VI_DIRECTFBMODE      => VI_DIRECTFBMODE,
      
-      errorEna             => errorEna, 
-      errorCode            => errorCode,
+      errorEna             => errorEnaShow, 
+      errorCode            => errorShow,
       fpscountOn           => fpscountOn,
                            
       rdram_request        => rdram_request(DDR3MUX_VI),   
@@ -1454,7 +1481,8 @@ begin
       PIfifo_empty     => PIfifo_empty,
       
       VIFBfifo_Din     => VIFBfifo_Din,
-      VIFBfifo_Wr      => VIFBfifo_Wr
+      VIFBfifo_Wr      => VIFBfifo_Wr,
+      dbg_state        => dbg_ddr_state
    );
    
    sdramMux_writeMask(SDRAMMUX_VI) <= (others => '0');
@@ -1748,7 +1776,9 @@ begin
       rdram_writeMask         => rdram_writeMask(DDR3MUX_SS), 
       rdram_dataWrite         => rdram_dataWrite(DDR3MUX_SS), 
       rdram_done              => rdram_done(DDR3MUX_SS),      
-      rdram_dataRead          => rdram_dataRead         
+      rdram_dataRead          => rdram_dataRead,
+      dbg_state               => dbg_ss_state,
+      dbg_addr                => dbg_ss_addr
    );      
 
    istatemanager : entity work.statemanager

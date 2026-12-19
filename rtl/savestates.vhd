@@ -63,7 +63,9 @@ entity savestates is
       rdram_writeMask         : out std_logic_vector(7 downto 0) := (others => '0'); 
       rdram_dataWrite         : out std_logic_vector(63 downto 0) := (others => '0');
       rdram_done              : in  std_logic;
-      rdram_dataRead          : in  std_logic_vector(63 downto 0)
+      rdram_dataRead          : in  std_logic_vector(63 downto 0);
+      dbg_state               : out unsigned(4 downto 0);  -- DE25 debug overlay (N64_DE25_DBGSTAT): state, copy progress
+      dbg_addr                : out unsigned(7 downto 0)
    );
 end entity;
 
@@ -162,6 +164,9 @@ architecture arch of savestates is
    signal softreset_wait      : unsigned(25 downto 0) := (others => '0');
 
 begin 
+
+   dbg_state <= to_unsigned(tstate'pos(state), 5);
+   dbg_addr  <= RAMAddrNext(20 downto 13);
 
    saving_savestate <= '0';
 

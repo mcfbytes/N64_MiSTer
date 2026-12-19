@@ -55,6 +55,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 # Not on this board: MISTER_DUAL_SDRAM.
 # MPAL's PLL (de25/rtl/pll2.sv): T20 sets this with the 2-bit region, and the MPAL location assignment below
 #set_global_assignment -name VERILOG_MACRO "N64_DE25_MPAL=1"
+# Debug only, never in a release: the error overlay shows the status word of ROUTEA-NOTES "Debug status word"
+#set_global_assignment -name VERILOG_MACRO "N64_DE25_DBGSTAT=1"
 
 # Phase 2, one at a time when the host Main serves it and the fit has room (SPEC 4.2):
 #set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_SECTOR_SLOT=1"

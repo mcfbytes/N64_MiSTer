@@ -739,9 +739,25 @@ assign dds_busy = DDRAM_BUSY;  assign dds_dout = DDRAM_DOUT;         assign dds_
 `endif
 `endif
 
+`ifdef MISTER_DE25
+`ifdef N64_DE25_DBGSTAT
+// The debug overlay's shell-side bits (n64top gDbg1); the word's layout is in de25/ROUTEA-NOTES.md.
+localparam [1:0] N64_DBGSTAT = 2'd3;
+`ifdef MISTER_DE25_DDRAM2
+wire [7:0] n64_dbg_ext = {1'b0, DDRAM_BUSY, DDRAM2_BUSY, dda_busy, dds_busy, RESET, ~pll_unlocked, cart_loaded};
+`else
+wire [7:0] n64_dbg_ext = {1'b0, DDRAM_BUSY, 2'b00, dds_busy, RESET, ~pll_unlocked, cart_loaded};
+`endif
+`else
+localparam [1:0] N64_DBGSTAT = 2'd2;  // '0', the generic's default
+wire [7:0] n64_dbg_ext = 8'd0;
+`endif
+`endif
+
 n64top 
 #(
 `ifdef MISTER_DE25
+   .DE25_DBGSTAT(N64_DBGSTAT),
    // Quartus Pro maps a value to a std_logic generic by enumeration position ('U' 0, 'X' 1, '0' 2, '1' 3)
    .DE25_ERRBITS(3),
    .use2Xclock(3)
@@ -753,6 +769,7 @@ n64top
 (
 `ifdef MISTER_DE25
    .pll_unlocked(pll_unlocked),
+   .dbg_ext(n64_dbg_ext),
 `endif
    .clk1x(clk_1x),          
    .clk93(clk_93),          
