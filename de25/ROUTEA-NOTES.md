@@ -221,3 +221,14 @@ overlay: forced on, never cleared by reset, eight hex digits, leftmost = bits 31
 
 A healthy start ends in state 0 with `savestate_pause` 0. Take two screenshots a few seconds apart: a state that holds
 with digits 1 and 3-4 frozen is the wait that never ends.
+
+The OSD's Error Overlay and FPS Overlay options (both under Video & Audio) pick the view; the overlay is always on:
+
+| Error Overlay | FPS Overlay | Shows |
+|---|---|---|
+| Off | Off | the status word above |
+| On | Off | the CPU PC, live, sampled every 2^20 clk_1x cycles (16.8 ms) |
+| Off | On | the EPC of the first error exception (codes 4, 5, 9, A, C), 0 until one happens |
+| On | On | four words in turn, about 0.27 s each, a tag in the first digit: `9` VI_ORIGIN (digits 3-8); `C` the first error exception's code (digits 2-3) and VI_CTRL bits 9:0 (digits 6-8); `E` the first unmapped memorymux address, bits 31:4 (append a 0); `D` the first out-of-range DDR3Mux request: client (digit 2), address bits 27:4 (digits 3-8, append a 0) |
+
+None of the first-event latches is ever cleared: they hold the first event since the core was loaded.

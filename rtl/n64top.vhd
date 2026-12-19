@@ -230,6 +230,13 @@ architecture arch of n64top is
    signal dbg_ss_state           : unsigned(4 downto 0);
    signal dbg_ss_addr            : unsigned(7 downto 0);
    signal dbg_ddr_state          : unsigned(2 downto 0);
+   signal dbg_ddr_oor            : unsigned(31 downto 0);
+   signal dbg_mm_addr            : unsigned(31 downto 0);
+   signal dbg_cpu_pc             : unsigned(31 downto 0);
+   signal dbg_cpu_epc            : unsigned(31 downto 0);
+   signal dbg_cpu_code           : unsigned(4 downto 0);
+   signal dbg_vi_origin          : unsigned(23 downto 0);
+   signal dbg_vi_ctrl            : unsigned(9 downto 0);
    signal errorCode              : unsigned(31 downto 0) := (others => '0');
    
    signal errorMEMMUX            : std_logic;
@@ -648,14 +655,57 @@ begin
       dbgWord <= (others => '0');
    end generate;
    gDbg1: if DE25_DBGSTAT = '1' generate
-      signal ackcount : unsigned(3 downto 0) := (others => '0');
+      signal ackcount     : unsigned(3 downto 0) := (others => '0');
+      signal dbgx_word    : unsigned(31 downto 0) := (others => '0');  -- dbgx_*: sampled across clocks, false paths
+      signal dbgx_pc      : unsigned(31 downto 0) := (others => '0');
+      signal dbgx_epc     : unsigned(31 downto 0) := (others => '0');
+      signal dbgx_code    : unsigned(4 downto 0) := (others => '0');
+      signal dbgx_oor     : unsigned(31 downto 0) := (others => '0');
+      signal exc_d        : std_logic := '0';
+      signal exc_seen     : std_logic := '0';
+      signal exc_epc      : unsigned(31 downto 0) := (others => '0');
+      signal exc_code     : unsigned(4 downto 0) := (others => '0');
+      signal tick         : unsigned(25 downto 0) := (others => '0');
    begin
+      -- the first error exception (codes 4, 5, 9, A, C): EPC and code, a cycle after cop0 wrote them
+      process (clk93)
+      begin
+         if rising_edge(clk93) then
+            exc_d <= errorCPU_exception;
+            if (exc_d = '1' and exc_seen = '0') then
+               exc_epc  <= dbg_cpu_epc;
+               exc_code <= dbg_cpu_code;
+               exc_seen <= '1';
+            end if;
+         end if;
+      end process;
+
+      -- Error Overlay / FPS Overlay: Off/Off status, On/Off live PC, Off/On first EPC, On/On a 4-word rotation
       process (clk1x)
       begin
          if rising_edge(clk1x) then
             if (rdram_done(DDR3MUX_SS) = '1') then ackcount <= ackcount + 1; end if;
-            dbgWord <= ackcount & unsigned(dbg_ext(3 downto 0)) & dbg_ss_addr & dbg_ext(4) & dbg_ddr_state & '0' &
-                       dbg_ext(6) & dbg_ext(5) & sdrammux_idle & reset & romcopy_active & savestate_pause & dbg_ss_state;
+            tick <= tick + 1;
+            if (tick(19 downto 0) = 0) then dbgx_pc <= dbg_cpu_pc; end if;
+            dbgx_epc  <= exc_epc;
+            dbgx_code <= exc_code;
+            dbgx_oor  <= dbg_ddr_oor;
+            dbgx_word <= ackcount & unsigned(dbg_ext(3 downto 0)) & dbg_ss_addr & dbg_ext(4) & dbg_ddr_state & '0' &
+                         dbg_ext(6) & dbg_ext(5) & sdrammux_idle & reset & romcopy_active & savestate_pause & dbg_ss_state;
+            if (errorCodesOn = '0' and fpscountOn = '0') then
+               dbgWord <= dbgx_word;
+            elsif (errorCodesOn = '1' and fpscountOn = '0') then
+               dbgWord <= dbgx_pc;
+            elsif (errorCodesOn = '0' and fpscountOn = '1') then
+               dbgWord <= dbgx_epc;
+            else
+               case (tick(25 downto 24)) is
+                  when "00"   => dbgWord <= x"9" & x"0" & dbg_vi_origin;
+                  when "01"   => dbgWord <= x"C" & "000" & dbgx_code & x"00" & "00" & dbg_vi_ctrl;
+                  when "10"   => dbgWord <= x"E" & dbg_mm_addr(31 downto 4);
+                  when others => dbgWord <= x"D" & dbgx_oor(31 downto 28) & dbgx_oor(27 downto 4);
+               end case;
+            end if;
          end if;
       end process;
    end generate;
@@ -912,6 +962,8 @@ begin
       errorEna             => errorEnaShow, 
       errorCode            => errorShow,
       fpscountOn           => fpscountOn,
+      dbg_origin           => dbg_vi_origin,
+      dbg_ctrl             => dbg_vi_ctrl,
                            
       rdram_request        => rdram_request(DDR3MUX_VI),   
       rdram_rnw            => rdram_rnw(DDR3MUX_VI),       
@@ -1482,7 +1534,8 @@ begin
       
       VIFBfifo_Din     => VIFBfifo_Din,
       VIFBfifo_Wr      => VIFBfifo_Wr,
-      dbg_state        => dbg_ddr_state
+      dbg_state        => dbg_ddr_state,
+      dbg_oor          => dbg_ddr_oor
    );
    
    sdramMux_writeMask(SDRAMMUX_VI) <= (others => '0');
@@ -1548,6 +1601,7 @@ begin
       FASTRAM              => FASTRAM,
       
       error                => errorMEMMUX,
+      dbg_addr             => dbg_mm_addr,
       
       mem_request          => mem_request,  
       mem_rnw              => mem_rnw,       
@@ -1680,6 +1734,9 @@ begin
       error_exception      => errorCPU_exception,
       error_fifo           => errorCPU_fifo,
       error_TLB            => errorCPU_TLB,
+      dbg_pc               => dbg_cpu_pc,
+      dbg_epc              => dbg_cpu_epc,
+      dbg_code             => dbg_cpu_code,
          
       mem_request          => mem_request,  
       mem_rnw              => mem_rnw,         

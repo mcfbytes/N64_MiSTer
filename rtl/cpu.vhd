@@ -37,6 +37,9 @@ entity cpu is
       error_exception       : out std_logic := '0';
       error_fifo            : out std_logic := '0';
       error_TLB             : out std_logic := '0';
+      dbg_pc                : out unsigned(31 downto 0);  -- DE25 debug overlay (N64_DE25_DBGSTAT)
+      dbg_epc               : out unsigned(31 downto 0);
+      dbg_code              : out unsigned(4 downto 0);
       
       mem_request           : out std_logic := '0';
       mem_rnw               : out std_logic := '0'; 
@@ -677,6 +680,8 @@ architecture arch of cpu is
 -- synthesis translate_on
    
 begin 
+
+   dbg_pc <= PC(31 downto 0);
 
    -- common
    stall        <= '0' & stall4 & stall3 & stall2 & stall1;
@@ -3333,6 +3338,8 @@ begin
             
       error_exception         => error_exception,
       error_TLB               => error_TLB,
+      dbg_epc                 => dbg_epc,
+      dbg_code                => dbg_code,
       
       irqRequest              => irqRequest,
       irqCartRequest          => irqCartRequest,

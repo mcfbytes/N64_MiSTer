@@ -16,6 +16,7 @@ entity memorymux is
       FASTRAM              : in  std_logic;
       
       error                : out std_logic;
+      dbg_addr             : out unsigned(31 downto 0) := (others => '0');  -- DE25 debug overlay (N64_DE25_DBGSTAT): first unmapped address
      
       mem_request          : in  std_logic;
       mem_rnw              : in  std_logic; 
@@ -140,6 +141,8 @@ architecture arch of memorymux is
    signal repeat_first   : std_logic := '0';
    signal repeat_count   : integer range -8 to 128 := 0;
    signal repeat_skip    : integer range 0 to 7 := 0;
+
+   signal dbg_seen         : std_logic := '0';
 
 begin 
 
@@ -459,6 +462,7 @@ begin
                         -- synthesis translate_on
                         report "Accessed unmapped memory mux area" severity failure; 
                         error <= '1';
+                        if (dbg_seen = '0') then dbg_addr <= mem_address; dbg_seen <= '1'; end if;
                      end if;
                      
                   end if;

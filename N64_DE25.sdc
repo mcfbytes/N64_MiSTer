@@ -44,3 +44,9 @@ if {[get_collection_size $n64_rl] == 0 || [get_collection_size $n64_c93] != 1} {
 	post_message -type info "N64_DE25.sdc: data cache relay, [get_collection_size $n64_rl] registers to clk_93 at 8.000 ns"
 	set_max_delay -from $n64_rl -to $n64_c93 8.000
 }
+
+# N64_DE25_DBGSTAT only: the debug overlay samples other clock domains into its dbgx_* registers (n64top gDbg1)
+set n64_dbgx [get_registers -nowarn -nocase {*dbgx_*}]
+if {[get_collection_size $n64_dbgx] > 0} {
+	set_false_path -to $n64_dbgx
+}

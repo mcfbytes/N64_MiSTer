@@ -23,6 +23,8 @@ entity cpu_cop0 is
             
       error_exception         : out std_logic := '0';
       error_TLB               : out std_logic := '0';
+      dbg_epc                 : out unsigned(31 downto 0);  -- DE25 debug overlay (N64_DE25_DBGSTAT)
+      dbg_code                : out unsigned(4 downto 0);
             
       irqRequest              : in  std_logic;
       irqCartRequest          : in  std_logic;
@@ -327,6 +329,9 @@ architecture arch of cpu_cop0 is
    signal ss_in  : t_ssarray := (others => (others => '0'));  
 
 begin 
+
+   dbg_epc  <= COP0_14_EPC(31 downto 0);
+   dbg_code <= COP0_13_CAUSE_exceptionCode;
 
    COP1_enable   <= COP0_12_SR_enable_cop1;
    COP2_enable   <= COP0_12_SR_enable_cop2;

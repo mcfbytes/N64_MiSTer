@@ -117,7 +117,8 @@ entity DDR3Mux is
 
       VIFBfifo_Din     : in  std_logic_vector(87 downto 0); -- 64bit data + 24 bit address
       VIFBfifo_Wr      : in  std_logic;
-      dbg_state        : out unsigned(2 downto 0)  -- DE25 debug overlay (N64_DE25_DBGSTAT)
+      dbg_state        : out unsigned(2 downto 0);  -- DE25 debug overlay (N64_DE25_DBGSTAT)
+      dbg_oor          : out unsigned(31 downto 0) := (others => '0')  -- the first out-of-range request: client, address
    );
 end entity;
 
@@ -132,6 +133,7 @@ architecture arch of DDR3Mux is
       RSPFIFO
    );
    signal ddr3State     : tddr3State := IDLE;
+   signal dbg_seen      : std_logic := '0';
    
    signal readCount     : unsigned(7 downto 0);
    signal timeoutCount  : unsigned(12 downto 0);
@@ -340,6 +342,7 @@ begin
                         if (activeIndex /= DDR3MUX_SS and activeIndex /= DDR3MUX_DD) then
                            if (activeIndex /= DDR3MUX_VI) then -- VI reading cannot damage and request outside will happen, e.g. reading previous line with framebuffer at Address 0
                               error_outReq   <= '1';
+                              if (dbg_seen = '0') then dbg_oor <= to_unsigned(activeIndex, 4) & rdram_address(activeIndex); dbg_seen <= '1'; end if;
                            end if;
                            if (rdram_rnw(activeIndex) = '1') then
                               ddr3_ADDR(24 downto 0) <= 25x"100000";

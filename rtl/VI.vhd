@@ -41,6 +41,8 @@ entity VI is
       errorEna         : in  std_logic;
       errorCode        : in  unsigned(31 downto 0);
       fpscountOn       : in  std_logic;
+      dbg_origin       : out unsigned(23 downto 0);  -- DE25 debug overlay (N64_DE25_DBGSTAT)
+      dbg_ctrl         : out unsigned(9 downto 0);
       
       rdram_request    : out std_logic := '0';
       rdram_rnw        : out std_logic := '0'; 
@@ -154,6 +156,10 @@ architecture arch of VI is
    signal ss_out : t_ssarray := (others => (others => '0')); 
 
 begin 
+
+   dbg_origin <= VI_ORIGIN;
+   dbg_ctrl   <= VI_CTRL_AA_MODE & VI_CTRL_TEST_MODE & VI_CTRL_SERRATE & VI_CTRL_VBUS_CLOCK_ENABLE & VI_CTRL_DIVOT_ENABLE &
+                 VI_CTRL_GAMMA_ENABLE & VI_CTRL_GAMMA_DITHER_ENABLE & VI_CTRL_TYPE;
 
    process (clk1x)
    begin
