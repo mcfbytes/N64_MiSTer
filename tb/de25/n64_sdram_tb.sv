@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // tb/de25/n64_sdram.sh's bench: rtl/sdram.sv as the DE10 reads it (A) and with MISTER_DE25 (B), one stimulus.
 `timescale 1ns/1ps
-// Every clock: all SDRAM pins and every output of A and B are compared. A scoreboard checks B's read data, and
-// every READ or WRITE on B's pins is checked to come 2 clocks after its bank's ACTIVE (tRCD), never sooner.
+// B is checked: a scoreboard of its read data; tRCD 2 on its pins; no READ or WRITE into a bank whose auto precharge
+// has begun; ACTIVE 4 and REFRESH 3 clocks after a WRITE with auto precharge. A (the DE10's) only counts its own.
 module n64_sdram_tb;
 parameter N = 200000;      // requests, all channels together
-parameter STRICT = 1;      // 1: stop at the first difference
+parameter STRICT = 1;      // kept for tb/de25/n64_sdram.sh's command line; nothing reads it
 reg clk = 0;
 always #8 clk = ~clk;      // 62.5 MHz
 
@@ -35,21 +35,47 @@ wire B_sclk;
 sdram_a A(.init(init_d[1]), .clk(clk), `PORTS(A));
 sdram_b B(.init(init), .clk(clk), .clk_sdram(clk), .SDRAM_CLK(B_sclk), `PORTS(B));
 
-// comparison of every pin and output, every clock
+// SDRAM_CLK, every clock
 integer errs = 0, cyc = 0;
 always @(posedge clk) if (!init_d[1]) begin
 	cyc <= cyc + 1;
-	if ({A_cs, A_ras, A_cas, A_we, A_a, A_ba, A_cke, A_dqml, A_dqmh} !== {B_cs, B_ras, B_cas, B_we, B_a, B_ba, B_cke, B_dqml, B_dqmh} ||
-	    A_dq !== B_dq || {A_r1, A_rp1, A_r2, A_r3} !== {B_r1, B_rp1, B_r2, B_r3} ||
-	    A_d1 !== B_d1 || A_d2 !== B_d2 || A_d3 !== B_d3) begin
-		errs = errs + 1;
-		if (errs < 10) $display("DIFF at cycle %0d (t=%0t): A %b%b%b%b %h %h dq %h r %b%b%b%b | B %b%b%b%b %h %h dq %h r %b%b%b%b",
-			cyc, $time, A_cs, A_ras, A_cas, A_we, A_a, A_ba, A_dq, A_r1, A_rp1, A_r2, A_r3,
-			B_cs, B_ras, B_cas, B_we, B_a, B_ba, B_dq, B_r1, B_rp1, B_r2, B_r3);
-		if (STRICT) begin $display("FAIL"); $finish; end
-	end
 	if (B_sclk !== clk) begin errs = errs + 1; $display("DIFF SDRAM_CLK is not clk_sdram at t=%0t", $time); end
 end
+
+// Auto precharge on each side's pins: a READ or WRITE with A10 starts its bank's precharge. Using that bank again
+// before an ACTIVE is a violation (APUSE); so are an ACTIVE under 4 clocks and a REFRESH of its chip under 3 clocks
+// after a WRITE with A10 (TDAL: tWR + tRP at 62.5 MHz, the margins the DE10 text gives its first write beat).
+`define APCHK(X, NAME) \
+integer X``_apc [0:7]; reg X``_app [0:7]; reg X``_apw [0:7]; integer X``_apuse = 0, X``_tdal = 0, X``_apn = 0, X``_j; \
+initial for (X``_j = 0; X``_j < 8; X``_j = X``_j + 1) begin X``_app[X``_j] = 0; X``_apw[X``_j] = 0; X``_apc[X``_j] = 0; end \
+always @(posedge clk) if (!init_d[1] && X``_cke !== 1'b0) begin \
+	if ({X``_ras, X``_cas, X``_we} == 3'b101 || {X``_ras, X``_cas, X``_we} == 3'b100) begin \
+		if (X``_app[{X``_cs, X``_ba}]) begin \
+			X``_apuse = X``_apuse + 1; \
+			if (X``_apuse < 4) $display("APUSE %s %0d clocks into bank %0d's auto precharge at cycle %0d", NAME, \
+				cyc - X``_apc[{X``_cs, X``_ba}], {X``_cs, X``_ba}, cyc); \
+		end \
+		if (X``_a[10]) begin X``_app[{X``_cs, X``_ba}] = 1; X``_apc[{X``_cs, X``_ba}] = cyc; \
+			X``_apw[{X``_cs, X``_ba}] = X``_we == 1'b0; X``_apn = X``_apn + (X``_we == 1'b0); end \
+	end \
+	if ({X``_ras, X``_cas, X``_we} == 3'b011) begin \
+		if (X``_app[{X``_cs, X``_ba}] && X``_apw[{X``_cs, X``_ba}] && cyc - X``_apc[{X``_cs, X``_ba}] < 4) begin \
+			X``_tdal = X``_tdal + 1; \
+			if (X``_tdal < 4) $display("TDAL %s ACTIVE %0d clocks after a WRITE with A10 at cycle %0d", NAME, cyc - X``_apc[{X``_cs, X``_ba}], cyc); \
+		end \
+		X``_app[{X``_cs, X``_ba}] = 0; \
+	end \
+	if ({X``_ras, X``_cas, X``_we} == 3'b001) \
+		for (X``_j = 0; X``_j < 4; X``_j = X``_j + 1) begin \
+			if (X``_app[{X``_cs, X``_j[1:0]}] && X``_apw[{X``_cs, X``_j[1:0]}] && cyc - X``_apc[{X``_cs, X``_j[1:0]}] < 3) begin \
+				X``_tdal = X``_tdal + 1; \
+				if (X``_tdal < 4) $display("TDAL %s REFRESH %0d clocks after a WRITE with A10 at cycle %0d", NAME, cyc - X``_apc[{X``_cs, X``_j[1:0]}], cyc); \
+			end \
+			X``_app[{X``_cs, X``_j[1:0]}] = 0; \
+		end \
+end
+`APCHK(A, "A")
+`APCHK(B, "B")
 
 // tRCD on B's pins: a READ or WRITE needs its bank open; the first one after ACTIVE comes exactly 2 clocks later
 integer act [0:7]; reg first [0:7]; reg opened [0:7]; integer trcd_n = 0, trcd_bad = 0, k;
@@ -115,7 +141,7 @@ initial begin : ch1_loop
 		while (quiesce) @(posedge clk);
 		a = addr(1); be = (rnd(0) % 3 == 0) ? rnd(0) : 4'hF; busy[1] = 1;
 		ch1_addr <= a; ch1_rnw <= rnd(0) % 2; ch1_din <= rnd(0); ch1_be <= be; ch1_req <= 1; @(posedge clk); ch1_req <= 0;
-		while (!A_r1) @(posedge clk);
+		while (!B_r1) @(posedge clk);
 		if (ch1_rnw) begin nr[1] = nr[1] + 1; sbr(1, a, B_d1); end else begin nw[1] = nw[1] + 1; sbw(a, ch1_din, be); end
 		busy[1] = 0; nreq = nreq + 1;
 		gap;
@@ -129,7 +155,7 @@ initial begin : ch2_loop
 		while (quiesce) @(posedge clk);
 		a = addr(2); busy[2] = 1;
 		ch2_addr <= a; ch2_rnw <= rnd(0) % 3 == 0; ch2_din <= rnd(0); ch2_req <= 1; @(posedge clk); ch2_req <= 0;
-		while (!A_r2) @(posedge clk);
+		while (!B_r2) @(posedge clk);
 		if (ch2_rnw) begin nr[2] = nr[2] + 1; sbr(2, a, B_d2); end else begin nw[2] = nw[2] + 1; sbw(a, ch2_din, 4'hF); end
 		busy[2] = 0; nreq = nreq + 1;
 		gap;
@@ -143,7 +169,7 @@ initial begin : ch3_loop
 		while (quiesce) @(posedge clk);
 		a = addr(3); d = rnd(0); busy[3] = 1;
 		ch3_addr <= a; ch3_rnw <= rnd(0) % 2; ch3_din <= d; ch3_req <= 1; @(posedge clk); ch3_req <= 0;
-		while (!A_r3) @(posedge clk);
+		while (!B_r3) @(posedge clk);
 		if (ch3_rnw) begin nr[3] = nr[3] + 1; sbr(3, a, {16'd0, B_d3}); end
 		else begin nw[3] = nw[3] + 1; sbw(a, {8'hFF, d[15:8], 8'hFF, d[7:0]}, 4'hF); end
 		busy[3] = 0; nreq = nreq + 1;
@@ -163,11 +189,14 @@ end
 
 initial begin
 	wait (nreq >= N); repeat (40) @(posedge clk);
-	$display("requests %0d, cycles %0d, differences %0d", nreq, cyc, errs);
+	$display("requests %0d, cycles %0d, SDRAM_CLK differences %0d", nreq, cyc, errs);
+	$display("B: writes with A10 %0d, APUSE %0d, TDAL %0d; A (the DE10 text): writes with A10 %0d, APUSE %0d, TDAL %0d",
+		B_apn, B_apuse, B_tdal, A_apn, A_apuse, A_tdal);
 	$display("ch1 reads %0d writes %0d, ch2 reads %0d writes %0d, ch3 reads %0d writes %0d",
 		nr[1], nw[1], nr[2], nw[2], nr[3], nw[3]);
 	$display("reads checked %0d, data errors %0d; tRCD checked %0d, violations %0d", chk, bad, trcd_n, trcd_bad);
-	if (errs || bad || trcd_bad || chk < N / 20 || trcd_n < N / 2) $display("FAIL"); else $display("PASS");
+	if (errs || bad || trcd_bad || B_apuse || B_tdal || chk < N / 20 || trcd_n < N / 2 || B_apn < N / 20) $display("FAIL");
+	else $display("PASS");
 	$finish;
 end
 initial begin #4000000000; $display("TIMEOUT n=%0d", nreq); $finish; end

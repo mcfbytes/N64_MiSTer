@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# rtl/sdram.sv without MISTER_DE25 (the DE10's controller) and with it, on one random traffic of the three channels
-# (n64_sdram_tb.sv): every SDRAM pin and output equal in every cycle, B's read data right, tRCD 2 clocks.
-# Then two planted faults in the DE25 copy (tRCD 1; no second write beat), which the bench must catch.
+# rtl/sdram.sv with MISTER_DE25 (B) on random traffic of the three channels (n64_sdram_tb.sv): its read data right,
+# tRCD 2 clocks, no command into a bank's auto precharge, ACTIVE/REFRESH spacing after it. The DE10 text (A) runs
+# beside it and must show the write-into-precharge B removes. Then three planted faults in B, which must be caught.
 # usage: tb/de25/n64_sdram.sh [REQUESTS]   (default 200000)
 # env:   DE25_TB_OUT (default tb/out/de25); DE25_TB_IMAGE, an image with Icarus Verilog when the host has none
 set -eu
@@ -53,12 +53,16 @@ grep -q 'de25_sdram_clk' "$O/de25.sv" && ! grep -q 'de25_sdram_clk' "$O/de10.sv"
 
 run same "$O/de25.sv" "$N" 1
 grep '^requests\|^ch1\|^reads\|^init' "$O/same.log" || true
-if grep -q '^PASS$' "$O/same.log" && ! grep -q '^FAIL\|DIFF\|^TIMEOUT\|^TRCD\|^DATA' "$O/same.log"; then
-	echo "ok   the DE25 build against the DE10's: $N requests, every pin and output the same every cycle; tRCD 2"
+grep '^B:' "$O/same.log" || true
+if grep -q '^PASS$' "$O/same.log" && ! grep -q '^FAIL\|DIFF\|^TIMEOUT\|^TRCD\|^DATA\|^APUSE B\|^TDAL B' "$O/same.log"; then
+	echo "ok   the DE25 build: $N requests, read data right; tRCD 2; no command into an auto precharge"
 else
-	grep -m5 'DIFF\|^TIMEOUT\|^TRCD\|^DATA' "$O/same.log" || true
+	grep -m5 'DIFF\|^TIMEOUT\|^TRCD\|^DATA\|^APUSE B\|^TDAL B' "$O/same.log" || true
 	echo "FAIL n64_sdram ($O/same.log)"; exit 1
 fi
+if grep -q '^APUSE A ' "$O/same.log"; then
+	echo "ok   the DE10 text writes into its own auto precharge, as expected: $(grep -m1 '^APUSE A' "$O/same.log")"
+else echo "FAIL n64_sdram: the DE10 text showed no write into an auto precharge ($O/same.log)"; exit 1; fi
 
 # the bench must see a 1-clock tRCD and a missing second write beat
 plant trcd1 'state      <= STATE_WAIT;' 'state      <= STATE_RW1;'
@@ -69,7 +73,18 @@ else echo "FAIL n64_sdram: a 1-clock tRCD passed ($O/trcd1.log)"; exit 1; fi
 
 plant beat2 ' || state == STATE_RW2;' ';'
 run beat2 "$O/beat2.sv" 3000 0
-if grep -q '^FAIL$' "$O/beat2.log" && grep -q 'DIFF' "$O/beat2.log"; then
+if grep -q '^FAIL$' "$O/beat2.log" && grep -q '^DATA' "$O/beat2.log"; then
 	echo "ok   planted missing second write beat is caught: $(grep -m1 '^reads' "$O/beat2.log")"
 else echo "FAIL n64_sdram: a missing second write beat passed ($O/beat2.log)"; exit 1; fi
+plant apwr "SDRAM_A\[10\] <= 1'b0;" ';'
+run apwr "$O/apwr.sv" 3000 0
+if grep -q '^FAIL$' "$O/apwr.log" && grep -q '^APUSE B' "$O/apwr.log"; then
+	echo "ok   planted auto precharge on the first write beat is caught: $(grep -m1 '^APUSE B' "$O/apwr.log")"
+else echo "FAIL n64_sdram: auto precharge on the first write beat passed ($O/apwr.log)"; exit 1; fi
+
+plant idle2 'state          <= STATE_IDLE_3;' 'state          <= STATE_IDLE_2;'
+run idle2 "$O/idle2.sv" 3000 0
+if grep -q '^FAIL$' "$O/idle2.log" && grep -q '^TDAL B' "$O/idle2.log"; then
+	echo "ok   planted short recovery after the second write beat is caught: $(grep -m1 '^TDAL B' "$O/idle2.log")"
+else echo "FAIL n64_sdram: a short recovery after the second write beat passed ($O/idle2.log)"; exit 1; fi
 echo "PASS tb/de25/n64_sdram.sh"

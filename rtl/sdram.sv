@@ -294,6 +294,9 @@ always @(posedge clk) begin
 				command  <= CMD_WRITE;
 `ifndef MISTER_DE25
 				SDRAM_DQ <= saved_data[15:0];
+`else
+				// No auto precharge on the low half: RW2's WRITE goes to the same bank (ROUTEA-NOTES "SDRAM write precharge")
+				SDRAM_A[10] <= 1'b0;
 `endif
 				state <= STATE_RW2;
 			end
@@ -307,7 +310,11 @@ always @(posedge clk) begin
 		end
 
 		STATE_RW2: begin
+`ifdef MISTER_DE25
+			state          <= STATE_IDLE_3;  // the precharge now starts a clock later: the DE10's margins after it
+`else
 			state          <= STATE_IDLE_2;
+`endif
 			SDRAM_A[10]    <= 1;
 			SDRAM_A[0]     <= 1;
 			command        <= CMD_WRITE;

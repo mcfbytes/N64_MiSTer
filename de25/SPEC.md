@@ -1120,7 +1120,9 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
   PSX:tb/de25/psx_sdram_model.sv).
 - Accept: with the macro off the text is the DE10's (`n64_de10_same.sh`); with it on, command, address and data
   pins equal the DE10 controller's on every clock under random 3-channel traffic, and tRCD is asserted
-  to be 2 clocks.
+  to be 2 clocks. Amended 2026-12-19 after the board run (ROUTEA-NOTES "SDRAM write precharge"): the first write
+  beat carries no auto precharge and the second gets one more idle clock, so the bench checks B's data, tRCD and the
+  precharge rules instead of lockstep.
 - Depends: T01.
 
 **T10. `N64.sv` DE25 guards.** Tier S, reviewed by O.

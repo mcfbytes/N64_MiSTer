@@ -251,3 +251,24 @@ devmem 0xB200_0040.
 | `2` | a free-running clk_1x count (the overlay is live) |
 
 None of the first-event latches is ever cleared: they hold the first event since the core was loaded.
+
+## SDRAM write precharge (2026-12-19)
+
+Board run of fb70170: PI's first read of cart byte 0 returned 0x0DFF3780 for 0x40123780. The low half (the first
+write beat) was right and the high half (the second) wrong; the ROM copy wrote 0x4012 correctly, and the copy's DDR
+side was complete (0x100000 words).
+
+Cause, structural: `rtl/sdram.sv` writes 32 bits as two single WRITEs to one bank, the first with A10, so it starts
+the bank's auto precharge, and the second lands one clock later inside it. The datasheet forbids a READ or WRITE to
+a bank between a command with auto precharge and the next ACTIVE. The DE10's 3.3 V modules take the second beat
+anyway; the DE25's IS42VM16320G does not. The phase (11500 ps, tap 0x17 of the swept window) is not involved: a
+whole beat is lost, not bits at a window edge.
+
+Fix, `MISTER_DE25` only: no A10 on the first beat; A10 on the second, as before; then `STATE_IDLE_3` instead of
+`STATE_IDLE_2`, so REFRESH comes 3 and ACTIVE 4 clocks after the precharging WRITE. A write's `ch*_ready` is
+unchanged; only the controller's next command waits one clock more after a write. ch2's writes already carried no
+A10 on the first beat (A10 = rnw).
+
+`tb/de25/n64_sdram.sh` now checks B against the model and the precharge rules instead of lockstep with the DE10 text
+(which shows about 54,000 writes into its own precharge in a 200,000-request run), with three planted faults: tRCD 1,
+the missing second beat, and each half of this fix reverted.
