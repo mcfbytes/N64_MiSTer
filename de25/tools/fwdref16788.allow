@@ -8,3 +8,9 @@
 audio_out.sv de25_flt.cnt[0]
 # ascal.vhd: o_ler0's bit 7 is unused at the OHRES this build sets (2048)
 ascal.vhd o_ler0.r[7]
+# n64top.vhd: PI's index 3 has no write ports (PI.vhd sets rdram_rnw '1' with every request), so the mux only reads
+# them on PI reads, where ddr_axi4 and n64_ddr_apost ignore BE and data; upstream's, tied to 0 on the DE10 as well
+n64top.vhd rdram_dataWrite[3][63]
+n64top.vhd rdram_writeMask[3][7]
+# VI_videoout_async.vhd: lineInNext is written only by VI_videoout_sync and read nowhere; upstream's, as on the DE10
+VI_videoout_async.vhd videoout_request.lineInNext[8]
