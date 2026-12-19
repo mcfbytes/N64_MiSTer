@@ -229,6 +229,25 @@ The OSD's Error Overlay and FPS Overlay options (both under Video & Audio) pick 
 | Off | Off | the status word above |
 | On | Off | the CPU PC, live, sampled every 2^20 clk_1x cycles (16.8 ms) |
 | Off | On | the EPC of the first error exception (codes 4, 5, 9, A, C), 0 until one happens |
-| On | On | four words in turn, about 0.27 s each, a tag in the first digit: `9` VI_ORIGIN (digits 3-8); `C` the first error exception's code (digits 2-3) and VI_CTRL bits 9:0 (digits 6-8); `E` the first unmapped memorymux address, bits 31:4 (append a 0); `D` the first out-of-range DDR3Mux request: client (digit 2), address bits 27:4 (digits 3-8, append a 0) |
+| On | On | sixteen words in turn, 0.27 s each (4.3 s a cycle), told apart by their first digit (below) |
+
+The On/On rotation. `T1..hhhh` and `T0..hhhh` are the high and low 16 bits of one 32-bit value. SDRAM words are
+raw, as `devmem` reads the DDR fastload area: cart byte 0 should read 0x40123780 (devmem 0xB200_0000), byte 0x40 as
+devmem 0xB200_0040.
+
+| First digit | Word |
+|---|---|
+| `9` | VI_ORIGIN (digits 3-8) |
+| `C` | the first error exception's code (digits 2-3) and VI_CTRL bits 9:0 (digits 6-8) |
+| `E` | the first unmapped memorymux address, bits 31:4 (append a 0) |
+| `D` | the first out-of-range DDR3Mux request: client (digit 2), address bits 27:4 (digits 3-8, append a 0) |
+| `A1`, `A0` | the first PI read of cart byte 0 from SDRAM (0x1000000) |
+| `B1`, `B0` | the first PI read of cart byte 0x40 (SDRAM 0x1000040) |
+| `71`, `70` | the ROM copy's first word written to SDRAM 0x1000000 (from DDR) |
+| `6` | PI's SDRAM reads, counted (28 bits) |
+| `51`, `50` | the XOR of every word PI read from SDRAM |
+| `4` | the ROM copy's DDR words, counted (two SDRAM words each; SM64's 8 MiB gives 0x100000) |
+| `3` | flags: digit 2 PI read byte 0, digit 3 PI read byte 0x40, digit 4 the ROM copy wrote (1 = seen) |
+| `2` | a free-running clk_1x count (the overlay is live) |
 
 None of the first-event latches is ever cleared: they hold the first event since the core was loaded.

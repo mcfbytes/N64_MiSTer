@@ -665,8 +665,24 @@ begin
       signal exc_seen     : std_logic := '0';
       signal exc_epc      : unsigned(31 downto 0) := (others => '0');
       signal exc_code     : unsigned(4 downto 0) := (others => '0');
-      signal tick         : unsigned(25 downto 0) := (others => '0');
+      signal tick         : unsigned(27 downto 0) := (others => '0');
+      signal pi_addr      : unsigned(26 downto 0) := (others => '0');
+      signal pi_r0        : unsigned(31 downto 0) := (others => '0');
+      signal pi_r40       : unsigned(31 downto 0) := (others => '0');
+      signal pi_s0        : std_logic := '0';
+      signal pi_s40       : std_logic := '0';
+      signal pi_cnt       : unsigned(27 downto 0) := (others => '0');
+      signal pi_xor       : unsigned(31 downto 0) := (others => '0');
+      signal rc_w0        : unsigned(31 downto 0) := (others => '0');
+      signal rc_seen      : std_logic := '0';
+      signal rc_cnt       : unsigned(27 downto 0) := (others => '0');
+      signal slot         : unsigned(3 downto 0);
+      function half(tag : unsigned(3 downto 0); hi : std_logic; v : unsigned(31 downto 0)) return unsigned is
+      begin
+         if (hi = '1') then return tag & x"100" & v(31 downto 16); else return tag & x"000" & v(15 downto 0); end if;
+      end function;
    begin
+      slot <= tick(27 downto 24);
       -- the first error exception (codes 4, 5, 9, A, C): EPC and code, a cycle after cop0 wrote them
       process (clk93)
       begin
@@ -686,6 +702,19 @@ begin
          if rising_edge(clk1x) then
             if (rdram_done(DDR3MUX_SS) = '1') then ackcount <= ackcount + 1; end if;
             tick <= tick + 1;
+            -- PI's cart reads from SDRAM (cart byte X is SDRAM 0x1000000 + X), raw as the SDRAM returns them
+            if (sdramMux_request(SDRAMMUX_PI) = '1') then pi_addr <= sdramMux_address(SDRAMMUX_PI); end if;
+            if (sdramMux_done(SDRAMMUX_PI) = '1') then
+               pi_cnt <= pi_cnt + 1;
+               pi_xor <= pi_xor xor unsigned(sdramMux_dataRead);
+               if (pi_addr = 27x"1000000" and pi_s0 = '0') then pi_r0 <= unsigned(sdramMux_dataRead); pi_s0 <= '1'; end if;
+               if (pi_addr = 27x"1000040" and pi_s40 = '0') then pi_r40 <= unsigned(sdramMux_dataRead); pi_s40 <= '1'; end if;
+            end if;
+            -- the ROM copy: its first word into SDRAM 0x1000000 (the low half of the first DDR word) and its DDR reads
+            if (romcopy_active = '1' and rdram_done(DDR3MUX_SS) = '1') then
+               rc_cnt <= rc_cnt + 1;
+               if (rc_seen = '0') then rc_w0 <= unsigned(rdram_dataRead(31 downto 0)); rc_seen <= '1'; end if;
+            end if;
             if (tick(19 downto 0) = 0) then dbgx_pc <= dbg_cpu_pc; end if;
             dbgx_epc  <= exc_epc;
             dbgx_code <= exc_code;
@@ -699,11 +728,23 @@ begin
             elsif (errorCodesOn = '0' and fpscountOn = '1') then
                dbgWord <= dbgx_epc;
             else
-               case (tick(25 downto 24)) is
-                  when "00"   => dbgWord <= x"9" & x"0" & dbg_vi_origin;
-                  when "01"   => dbgWord <= x"C" & "000" & dbgx_code & x"00" & "00" & dbg_vi_ctrl;
-                  when "10"   => dbgWord <= x"E" & dbg_mm_addr(31 downto 4);
-                  when others => dbgWord <= x"D" & dbgx_oor(31 downto 28) & dbgx_oor(27 downto 4);
+               case (slot) is
+                  when x"0"   => dbgWord <= x"9" & x"0" & dbg_vi_origin;
+                  when x"1"   => dbgWord <= x"C" & "000" & dbgx_code & x"00" & "00" & dbg_vi_ctrl;
+                  when x"2"   => dbgWord <= x"E" & dbg_mm_addr(31 downto 4);
+                  when x"3"   => dbgWord <= x"D" & dbgx_oor(31 downto 28) & dbgx_oor(27 downto 4);
+                  when x"4"   => dbgWord <= half(x"A", '1', pi_r0);
+                  when x"5"   => dbgWord <= half(x"A", '0', pi_r0);
+                  when x"6"   => dbgWord <= half(x"B", '1', pi_r40);
+                  when x"7"   => dbgWord <= half(x"B", '0', pi_r40);
+                  when x"8"   => dbgWord <= half(x"7", '1', rc_w0);
+                  when x"9"   => dbgWord <= half(x"7", '0', rc_w0);
+                  when x"A"   => dbgWord <= x"6" & pi_cnt;
+                  when x"B"   => dbgWord <= half(x"5", '1', pi_xor);
+                  when x"C"   => dbgWord <= half(x"5", '0', pi_xor);
+                  when x"D"   => dbgWord <= x"4" & rc_cnt;
+                  when x"E"   => dbgWord <= x"3" & "000" & pi_s0 & "000" & pi_s40 & "000" & rc_seen & x"0000";
+                  when others => dbgWord <= x"2" & tick(27 downto 0);
                end case;
             end if;
          end if;
