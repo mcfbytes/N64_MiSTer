@@ -62,7 +62,7 @@ wire pll_locked;
 `ifdef MISTER_DE25
 wire clk_sdram;  // pll's phase-shifted output; rtl/sdram.sv's de25_sdram_clk drives SDRAM_CLK from it
 wire pll2_locked_ntsc, pll2_locked_pal, pll2_locked_mpal;
-wire pll_iopll_rst;   // the core IOPLL's reset: pll2's NTSC PLL is cascaded from clk_93
+wire pll_iopll_rst;   // the core IOPLL's reset: pll2's NTSC PLL is cascaded from clk_1x
 wire [1:0] pll2_region;  // status's region, assigned below its declaration
 
 pll pll
@@ -82,7 +82,7 @@ pll2 pll2
 	.refclk(PLL_REFCLK),
 	.rst(PLL_REFRST),
 	.clk_fab(CLK_50M),
-	.casc_ref(clk_93),
+	.casc_ref(clk_1x),
 	.casc_rst(pll_iopll_rst),
 	.casc_permit(pll_locked),
 	.region(pll2_region),

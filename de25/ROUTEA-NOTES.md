@@ -110,7 +110,7 @@ Detail and the rejected options: SPEC 3.2-3.4, 5.5, 8 item 2, T26.
 
 | Rate | DE25 now | Before | DE10 a3139ec | DE10 after T20 |
 |---|---|---|---|---|
-| NTSC | 48.681973 MHz, +3.18 ppm (cascade from `clk_93`) | +49.14 | -37.35 | under 0.001 ppm |
+| NTSC | 48.681973 MHz, +3.18 ppm (cascade from `clk_1x`, `clk_93` to fit 3) | +49.14 | -37.35 | under 0.001 ppm |
 | PAL | 49.655172 MHz, -27.34 ppm | -27.34 | -131.50 | under 0.001 ppm |
 | MPAL | 48.627451 MHz, -17.91 ppm (third PLL) | +1100 on the NTSC PLL | none | under 0.001 ppm |
 
@@ -138,7 +138,7 @@ Checks (logs: `/mnt/source/n64-pll-out/bench/`, framework's `/mnt/source/n64-pll
 | `make-ip.sh` dry run with a logging `ip-deploy` stand-in | the parameters below; 8 refusal cases refused |
 
 What ipgen will be asked (dry run): `de25_pll_core` 62.5 93.75 125 62.5@11500ps with `gui_enable_upstream_out_clk`;
-`de25_pll_vid` on 93.75 MHz, M 229 N 7 C 63, `gui_enable_permit_cal`; `de25_pll_vid_alt` 49.655172;
+`de25_pll_vid` on 93.75 MHz, M 229 N 7 C 63 (62.5 MHz, M 229 N 6 C 49 since fit 3), `gui_enable_permit_cal`; `de25_pll_vid_alt` 49.655172;
 `de25_pll_vid_alt2` 48.627451; `de25_clkmux4` NUM_CLOCKS 4, glitch-free. The DE10 compile owed above (item 1) is
 unchanged by this work: no DE10 text moved.
 
@@ -191,3 +191,5 @@ aligned edge ... not looked at until the first fit"). The DE10 has no such path 
   clk_1x's crossings and SDRAM paths); or a detector that samples clk_93 on clk_1x (a window of 5.333 ns),
   which needs a clock port the `_a5` entity cannot add without a shared-file edit. No SDC exception: the path is
   a real single-cycle path.
+- Taken (owner, 2026-12-18): the cascade from `clk_1x`, `de25/vid_casc` `0 229 6 49` (`pll-search.py --ref 62.5`:
+  48.681973 MHz, +3.18 ppm). Fit 4 shows whether the 0.740 ns follows the reference.

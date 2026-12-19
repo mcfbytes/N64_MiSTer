@@ -19,7 +19,7 @@
 `default_nettype none
 
 // N64.sv's `pll2` under MISTER_DE25: clk_vid at the region's rate (de25/SPEC.md 3.2-3.4). NTSC is de25_pll_vid,
-// cascaded from the core pll's clk_93 (de25/vid_casc); PAL and MPAL are fixed IOPLLs at HVIO sites on PLL_REFCLK.
+// cascaded from the core pll's clk_1x (de25/vid_casc); PAL and MPAL are fixed IOPLLs at HVIO sites on PLL_REFCLK.
 // The MPAL PLL is built only with N64_DE25_MPAL (T20, with the 2-bit region); without it input 2 is tied low.
 
 module pll2
@@ -27,7 +27,7 @@ module pll2
 	input  wire       refclk,      // PLL_REFCLK: BF23 (clk_br), never trimmed
 	input  wire       rst,         // PLL_REFRST
 	input  wire       clk_fab,     // CLK_50M: its first edges are the fabric's release
-	input  wire       casc_ref,    // clk_93, the core pll's outclk_1: the NTSC PLL's reference
+	input  wire       casc_ref,    // clk_1x, the core pll's outclk_0: the NTSC PLL's reference
 	input  wire       casc_rst,    // the core IOPLL's own reset (pll's iopll_rst)
 	input  wire       casc_permit, // the core pll's locked: the NTSC PLL calibrates after it
 	input  wire [1:0] region,      // 0 NTSC, 1 PAL, 2 MPAL, 3 NTSC (as the DE10's cfg_block); any clock domain

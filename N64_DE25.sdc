@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The N64 core's own constraints on the DE25-Nano (de25/SPEC.md 3.6), read after the shell's.
 # Core clocks: de25_pll_core outclk0..3 (clk_1x, clk_93, clk_2x, SDRAM_CLK), one VCO, so related and timed as such.
-# clk_vid is de25_pll_vid (NTSC, cascaded from clk_93), de25_pll_vid_alt (PAL) or de25_pll_vid_alt2 (MPAL) through a
+# clk_vid is de25_pll_vid (NTSC, cascaded from clk_1x), de25_pll_vid_alt (PAL) or de25_pll_vid_alt2 (MPAL) through a
 # selector: asynchronous to the core, as on the DE10, and exclusive (MPAL only with N64_DE25_MPAL). Nothing is cut between clk_1x, clk_93
 # and clk_2x; the datacache relay's one exception is below.
 set n64_core [get_clocks -nowarn {*|emu|pll|pll_core|de25_pll_core_outclk*}]
