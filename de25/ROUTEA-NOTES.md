@@ -172,3 +172,22 @@ Synthesis passed (214 RAM blocks, 82 DSPs). The plan stage failed, Error 19252: 
 built only with `N64_DE25_MPAL`; its qsf macro and site lines are commented until T20. The IP files, `vid_alt2_mhz`
 and the 4-input selector stay, so lint (U) holds. `n64_elab` arm `p1-mpal` elaborates the T20 form. Fit 2's latch
 table has 31 entries, all `errorCode` (upstream's set/reset latches); none for `color_1_A`.
+
+## Fit 3 (2026-12-18): fits, clk_2x setup fails
+
+44,280 ALMs (95%), 212 RAM blocks, 82 DSPs, 8 PLLs. The three N64 16788s are proven unused and allowed (8c592fe).
+Setup on clk_2x fails by -0.626 ns (TNS -4.588, slow fix4a 0C), on 8 paths only: each `gcache[i]` relay's
+`n64rl_t93` (clk_93) to `n64rl_ps` (clk_2x), the T05 phase detector (de25/bench/t05-dcache.md, "Hold at the
+aligned edge ... not looked at until the first fit"). The DE10 has no such path (its RAM is mixed-clock).
+
+- The window is setup 2.667 ns (21.33 to 24 ns) and hold 0 (the aligned edge), both real: the detector must see
+  the 21.33 ns toggle at 24 ns and not the 32 ns one at 32 ns. Every transfer with clk_93 carries 0.740 ns of
+  clock uncertainty (clk_93 to clk_93 too); every other core-PLL pair carries 0.060, and SNES's at most 0.070.
+  The fitter's hold fix (3 LUTs, 0.93 ns at the fast corner) is 2.06 ns at the slow corner, over the 1.69 ns
+  setup leaves. No seed closes that.
+- Likely cause, not proven: clk_93 is the cascade's upstream output (`de25/vid_casc` S=1). The NTSC PLL could
+  take clk_1x (62.5 MHz: N 6, M 229, C 49) or clk_2x as its reference at the same +3.18 ppm.
+- Options, none taken: the cascade from clk_1x, after a fit shows where the 0.740 ns goes (it would then sit on
+  clk_1x's crossings and SDRAM paths); or a detector that samples clk_93 on clk_1x (a window of 5.333 ns),
+  which needs a clock port the `_a5` entity cannot add without a shared-file edit. No SDC exception: the path is
+  a real single-cycle path.
