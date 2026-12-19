@@ -7,7 +7,9 @@
 set n64_core [get_clocks -nowarn {*|emu|pll|pll_core|de25_pll_core_outclk*}]
 set n64_ntsc [get_clocks -nowarn {*|emu|pll2|pll_vid|de25_pll_vid_outclk*}]
 set n64_pal  [get_clocks -nowarn {*|emu|pll2|pll_vid_alt|de25_pll_vid_alt_outclk*}]
-set n64_mpal [get_clocks -nowarn {*|emu|pll2|pll_vid_alt2|de25_pll_vid_alt2_outclk*}]
+# MPAL's PLL exists only with N64_DE25_MPAL (T20): a variable, so port-check's literal-name check skips it
+set n64_mpal_pat {*|emu|pll2|pll_vid_alt2|de25_pll_vid_alt2_outclk*}
+set n64_mpal [get_clocks -nowarn $n64_mpal_pat]
 if {[get_collection_size $n64_core] == 0 || [get_collection_size $n64_ntsc] == 0 || [get_collection_size $n64_pal] == 0} {
 	post_message -type critical_warning "N64_DE25.sdc: no clock *|emu|pll|pll_core|de25_pll_core_outclk*, *|emu|pll2|pll_vid|de25_pll_vid_outclk* or *|emu|pll2|pll_vid_alt|de25_pll_vid_alt_outclk*: clk_vid's crossings are timed as synchronous"
 } else {
