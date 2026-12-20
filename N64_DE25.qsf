@@ -53,8 +53,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_DOWNSCALE=1"
 # RDRAM in the fabric-side LPDDR4B (DDRAM2); the port-A posted-write buffer is on unless N64_DE25_NO_APOST is set.
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 # Not on this board: MISTER_DUAL_SDRAM.
-# MPAL's PLL (de25/rtl/pll2.sv): T20 sets this with the 2-bit region, and the MPAL location assignment below
-#set_global_assignment -name VERILOG_MACRO "N64_DE25_MPAL=1"
+# MPAL's PLL (de25/rtl/pll2.sv), with its location assignment below
+set_global_assignment -name VERILOG_MACRO "N64_DE25_MPAL=1"
 # Debug only, never in a release: the error overlay shows the status word of ROUTEA-NOTES "Debug status word"
 #set_global_assignment -name VERILOG_MACRO "N64_DE25_DBGSTAT=1"
 
@@ -110,8 +110,8 @@ set_location_assignment IOPLL_X63_Y0_N91    -to "sys_top|emu|pll|pll_core|de25_p
 set_location_assignment IOPLL_X63_Y0_N0     -to "sys_top|emu|pll2|pll_vid|de25_pll_vid|tennm_ph2_iopll"
 # the PAL PLL at a free HVIO site in bank 6H: unassigned, the fitter took bank 3A (the HPS IO hash changes)
 set_location_assignment IOPLL_X121_Y31_N846 -to "sys_top|emu|pll2|pll_vid_alt|de25_pll_vid_alt|tennm_ph2_iopll"
-# the MPAL PLL at the HVIO site the NTSC PLL left (bank 6F), reserved: T20 sets it with N64_DE25_MPAL
-#set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid_alt2|de25_pll_vid_alt2|tennm_ph2_iopll"
+# the MPAL PLL at the HVIO site the NTSC PLL left (bank 6F)
+set_location_assignment IOPLL_X106_Y2_N346  -to "sys_top|emu|pll2|pll_vid_alt2|de25_pll_vid_alt2|tennm_ph2_iopll"
 # Quartus Prime Pro reads .v as Verilog-2001 (16959); SystemVerilog-2005 parsing gives the Standard edition's leniency back
 set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
 set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008

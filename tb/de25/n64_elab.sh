@@ -3,11 +3,11 @@
 # Elaborates de25_top, sys_top_de25 and N64.sv (emu) under the macro sets of de25/SPEC.md section 4.2, with n64top
 # replaced by a Verilog stub made from its VHDL entity and N64.sv's instance, and the framework's bench stubs.
 # It stands where the Template's tb/de25/top.sh stood. Elaboration only: no simulation runs.
-#   p1        phase 1 (the first board build)
+#   p1        phase 1, the release build (N64_DE25.qsf's macros, N64_DE25_MPAL included)
 #   p1-ddr1   phase 1 without MISTER_DE25_DDRAM2 (the fallback build: the core's RAM on DDRAM)
 #   p2        phase 1 plus every phase 2 macro
 #   p1-noapost phase 1 with N64_DE25_NO_APOST (port A straight through, fit lever 7)
-#   p1-mpal    phase 1 with N64_DE25_MPAL (the MPAL PLL, T20)
+#   p1-nompal  phase 1 without N64_DE25_MPAL (pll2's fallback: input 2 tied low)
 #   p1-dbg     phase 1 with N64_DE25_DBGSTAT (the debug status word), p1-ddr1-dbg the same without DDRAM2
 # A module the DE25 files do not define yet (pll, pll2, pll_cfg_small) is stubbed and listed as STUBBED; an
 # implicit net, or any compile error, fails the arm. Missing GHDL (it makes sys/ascal's netlist) exits 2.
@@ -15,7 +15,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
-ARMS=${*:-p1 p1-ddr1 p2 p1-noapost p1-mpal p1-dbg p1-ddr1-dbg}
+ARMS=${*:-p1 p1-ddr1 p2 p1-noapost p1-nompal p1-dbg p1-ddr1-dbg}
 mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	if command -v ghdl >/dev/null && { [ ! -f "$O/ascal_nl.v" ] || [ sys/ascal.vhd -nt "$O/ascal_nl.v" ]; }; then
@@ -174,19 +174,20 @@ BASE="-DDE25_PIX_TX_PS=$TXPS -DMISTER_DE25 -DMISTER_LW -DMISTER_DE25_VIDEO -DMIS
  -DMISTER_LW_PAD -DMISTER_OCRAM -DMISTER_OCRAM_OSD -DMISTER_OCRAM_FIO
  -DMISTER_OCRAM_FIO_GAP=5 -DMISTER_FB -DMISTER_DOWNSCALE_NN -DMISTER_DISABLE_ALSA -DMISTER_DISABLE_YC
  -DMISTER_DISABLE_VGA_SCALER -DMISTER_DISABLE_DOWNSCALE"
+MPAL="-DN64_DE25_MPAL"
 DDR2="-DMISTER_DE25_DDRAM2"
 P2="-DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_SECTOR_FRAME=128 -DMISTER_OCRAM_SECTOR_GAP=2 -DMISTER_OCRAM_BLKSZ=2
  -DMISTER_OCRAM_MOUNT0_SLOT=0 -DMISTER_OCRAM_MOUNT_FRAME=128 -DMISTER_OCRAM_EVT -DMISTER_LW_KBM -DMISTER_DE25_DDRAM2_CPU"
 rc=0
 for arm in $ARMS; do
 	case "$arm" in
-		p1) D="$BASE $DDR2";;
-		p1-ddr1) D="$BASE";;
-		p2) D="$BASE $DDR2 $P2";;
-		p1-noapost) D="$BASE $DDR2 -DN64_DE25_NO_APOST";;
-		p1-mpal) D="$BASE $DDR2 -DN64_DE25_MPAL";;
-		p1-dbg) D="$BASE $DDR2 -DN64_DE25_DBGSTAT";;
-		p1-ddr1-dbg) D="$BASE -DN64_DE25_DBGSTAT";;
+		p1) D="$BASE $MPAL $DDR2";;
+		p1-ddr1) D="$BASE $MPAL";;
+		p2) D="$BASE $MPAL $DDR2 $P2";;
+		p1-noapost) D="$BASE $MPAL $DDR2 -DN64_DE25_NO_APOST";;
+		p1-nompal) D="$BASE $DDR2";;
+		p1-dbg) D="$BASE $MPAL $DDR2 -DN64_DE25_DBGSTAT";;
+		p1-ddr1-dbg) D="$BASE $MPAL -DN64_DE25_DBGSTAT";;
 		*) echo "n64_elab: unknown arm $arm" >&2; exit 2;;
 	esac
 	# shellcheck disable=SC2086

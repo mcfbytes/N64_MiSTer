@@ -20,7 +20,7 @@
 
 // N64.sv's `pll2` under MISTER_DE25: clk_vid at the region's rate (de25/SPEC.md 3.2-3.4). NTSC is de25_pll_vid,
 // cascaded from the core pll's clk_1x (de25/vid_casc); PAL and MPAL are fixed IOPLLs at HVIO sites on PLL_REFCLK.
-// The MPAL PLL is built only with N64_DE25_MPAL (T20, with the 2-bit region); without it input 2 is tied low.
+// The MPAL PLL is built with N64_DE25_MPAL (N64_DE25.qsf sets it); without it input 2 is tied low.
 
 module pll2
 (
