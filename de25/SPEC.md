@@ -67,10 +67,10 @@ built or run. This file is the work order for the port.
 
 | Commit | What | Decision |
 |---|---|---|
-| adbf9b5 | ROMs to 112 MiB: three address lines in `rtl/PI.vhd` | Take in the upstream sync (T20) |
-| c386c40 | MPAL: 2-bit region, third PIF ROM slot, third VCLK | Take in T20; MPAL runs on the NTSC video PLL (§3.4) |
-| eb5554a | VCLK constants moved to the console's true values | Its targets are used from day one (§3.2); the DE10 constants arrive with T20 |
-| 5725381 | DPS register accesses complete: 4 lines in `rtl/memorymux.vhd` | Take in T20 |
+| adbf9b5 | ROMs to 112 MiB: three address lines in `rtl/PI.vhd` | Taken in the upstream sync (T20) |
+| c386c40 | MPAL: 2-bit region, third PIF ROM slot, third VCLK | Taken in T20; MPAL has its own PLL (§3.4) |
+| eb5554a | VCLK constants moved to the console's true values | Its targets are used from day one (§3.2); the DE10 constants arrived with T20 |
+| 5725381 | DPS register accesses complete: 4 lines in `rtl/memorymux.vhd` | Taken in T20 |
 
 - **Order.** The port is done on a3139ec alone. The first board-validated build is a3139ec plus the DE25 port,
   so a side-by-side run against the published `N64_20260726.rbf` on a DE10 compares like with like.
@@ -78,8 +78,8 @@ built or run. This file is the work order for the port.
   pre-release. None of the four commits touches a file the DE25 port replaces, except `N64.sv`.
 - **Why MPAL's T20 cannot wait** (the third PLL is built, §3.4). With a3139ec, a `boot2.rom` on the card is harmful: stock Main sends
   it at index `0x80` (MAIN:user_io.cpp:1613-1617), and the a3139ec core stores index `0x80` over the NTSC PIF
-  slot, because it decodes only `ioctl_index[6]` (`N64.sv:544`). c386c40 fixes the decode. Until T20, the host
-  Main must not send index `0x80` to this core (H8 in §4.5).
+  slot, because it decodes only `ioctl_index[6]` (a3139ec `N64.sv:544`). c386c40 fixes the decode
+  (`{ioctl_index[7:6], ioctl_addr[10:2]}`); T20 took it, and H8 is retired (§4.5).
 - The turbo line (`releases_turbo/`) is out of scope.
 
 ## 2. Memory architecture
@@ -512,9 +512,12 @@ output (log: `/mnt/source/n64-pll-out/pll-search.log`); the DE10 columns are ari
 
 | Rate | Target (MHz) | File and value | Counters | DE25 error | DE10 a3139ec | DE10 after T20 (eb5554a) |
 |---|---|---|---|---|---|---|
-| NTSC | 48.6818182 (1071/22) | `de25/vid_casc` `0 229 6 49` | `clk_1x` 62.5 / N 6 x M 229, VCO 2385.42, / C 49 | **+3.18 ppm** (48.681973) | 48.680000, -37.35 ppm | -0.0000 ppm |
-| PAL | 49.65653 | `de25/vid_alt_mhz` `49.655172` | M 288, N 5, C 58, VCO 2880 | **-27.34 ppm** | 49.650000, -131.50 ppm | +0.0000 ppm |
-| MPAL | 48.6283217 (c386c40) | `de25/vid_alt2_mhz` `48.627451` | M 248, N 5, C 51, VCO 2480 | **-17.91 ppm** | none (no MPAL) | -0.0000 ppm |
+| NTSC | 48.6818182 (1071/22) | `de25/vid_casc` `0 229 6 49` | `clk_1x` 62.5 / N 6 x M 229, VCO 2385.42, / C 49 | **+3.18 ppm** (48.681973) | 48.680000, -37.35 ppm | 48.6818182, -0.000003 ppm |
+| PAL | 49.65653 | `de25/vid_alt_mhz` `49.655172` | M 288, N 5, C 58, VCO 2880 | **-27.34 ppm** | 49.650000, -131.50 ppm | 49.6565300, +0.000002 ppm |
+| MPAL | 48.6283217 (6953.85/143) | `de25/vid_alt2_mhz` `48.627451` | M 248, N 5, C 51, VCO 2480 | **-17.91 ppm** | none (no MPAL) | 48.6283217, -0.000005 ppm |
+
+- The DE10 column after T20 is recomputed from `N64.sv`'s `VCLK_DSM_NTSC`/`_PAL`/`_MPAL` (3275888692, 4029432661,
+  3234530860) with `rtl/pll2/pll2_0002.v`'s M 8, C 9 (5 + 4) and 50 MHz: f = 50 x (8 + K / 2^32) / 9.
 
 - **Against the DE10 the port is built from (a3139ec)**, every rate is closer: NTSC 11.8 times, PAL 4.8 times,
   and MPAL exists where a3139ec has none. **Against the DE10 after T20** (32-bit fractional words, under 0.001 ppm)
@@ -546,9 +549,9 @@ output (log: `/mnt/source/n64-pll-out/pll-search.log`); the DE10 columns are ari
   every change of region; VCLK is disturbed while the PLL relocks. The DE25 switches between running clocks: a
   stop of a few cycles, never a short pulse. Same trigger, same three rates; a region change in the middle of a
   game is UNMEASURED on both (FW:docs/DE25_PLL.md caveat 11).
-- **The select today**: `pll2_region` is `{1'b0, status[79]}`, the bit a3139ec's `cfg_block` reads. The MPAL PLL
-  is built only with `N64_DE25_MPAL` (fit 2: an IOPLL with no used output fails, Error 19252); until then input 2 is
-  tied low and select 2 maps to NTSC. T20 sets the macro and the site line, and makes the select `status[80:79]`.
+- **The select** (since T20): `pll2_region` is `status[80:79]`, the region the DE10's `cfg_block` reads. The MPAL PLL
+  is built only with `N64_DE25_MPAL`, which `N64_DE25.qsf` sets with its site line (fit 2: an IOPLL with no used
+  output fails, Error 19252). Without the macro input 2 is tied low and select 2 maps to NTSC (`n64_elab` p1-nompal).
 - The DE10's `pll2`, `pll_cfg_small` and `cfg_block` (`N64.sv:223-282`) go under `` `ifndef MISTER_DE25 ``.
 - **Every `locked` (core, NTSC, PAL, MPAL) reaches the error overlay.** An unlocked IOPLL still makes a clock, and
   the shell has no lock status word (FW:docs/DE25_PLL.md:241-243).
@@ -579,7 +582,7 @@ The `pll_pix` cascade (old T26 first form) is refused on route A: no core clock 
 - **Decision (2026-12-18): a third PLL**, `de25_pll_vid_alt2` at 48.627451 MHz (-17.91 ppm), at
   `IOPLL_X106_Y2_N346`, the HVIO site the NTSC PLL left, and input 2 of `de25_clkmux4`. It replaces the earlier
   plan of running MPAL on the NTSC PLL (+1100 ppm).
-- Until T20 it is not built (§3.2, "The select today"); its IP, site and selector input stay reserved.
+- Built since T20 (§3.2, "The select").
 
 ### 3.5 What is dropped
 
@@ -747,7 +750,7 @@ All in `N64.sv`, all under `MISTER_DE25`:
 | H5 | After a load, wait for `SHELL_STAT` bit 3 or 4 before the cart load; PIF ROM uploads may start at once. Release the reset request before the frame that ends a cart download | §2.6: under the reset request the DDR ports answer a read with zeros |
 | H6 | Before any load: clear RUN, wait for `C_HELLO` = `0x51540000`. After any load or reset: enable PAD again | FW:docs/DE25.md:480-488, 319-323 |
 | H7 | Cheats, phase 2: poke RDRAM at CPU `0x7000_0000`; until then offer none for this core | §2.7 |
-| H8 | Until the T20 build: never send index `0x80` (`boot2.rom`) to this core | §1.2 |
+| H8 | Retired at T20: c386c40's decode stores index `0x80` (`boot2.rom`) in the third PIF ROM slot | §1.2 |
 | H9 | Do not rely on `vsync_adjust`, direct video, or the PLL words of command `0x20` | FW:docs/DE25.md:496-497 |
 | H10 | The phase-1 OCRAM session: raise RUN, complete the hello, bind the OSD (`H_BIND` bit 11, in effect when `C_BIND` shows it), send the PIF and GB ROM downloads as ring-1 frames, and wait for `C_IDX[1]` before the next link word | FW:docs/OCRAM_MAILBOX.md:234, 244, 298-299, 543-544. If H10 is not met, the SPI arms carry this traffic and the core still works, but B3a fails |
 
@@ -938,7 +941,7 @@ able to elaborate `n64top` (T07b checks, after T05).
   | core `pll` (the cascade's upstream) | `IOPLL_X63_Y0_N91` (IO96B) | BF23 (`CLK_50M`) |
   | `pll2|pll_vid`, NTSC (the downstream) | `IOPLL_X63_Y0_N0` (IO96B) | `clk_1x`, the core `pll`'s `outclk_0` |
   | `pll2|pll_vid_alt`, PAL | `IOPLL_X121_Y31_N846` (HVIO, 6H) | BF23 (`PLL_REFCLK`) |
-  | `pll2|pll_vid_alt2`, MPAL (T20, `N64_DE25_MPAL`) | `IOPLL_X106_Y2_N346` (HVIO, 6F), reserved | BF23 (`PLL_REFCLK`) |
+  | `pll2|pll_vid_alt2`, MPAL (`N64_DE25_MPAL`, since T20) | `IOPLL_X106_Y2_N346` (HVIO, 6F) | BF23 (`PLL_REFCLK`) |
 
   9 of 11 PLLs with MPAL (8 until T20; 2026-12-18, §3.2), counting the HPS's EMIF at `IOPLL_X63_Y53_N84`: every bank-2A IO96B site and
   every HVIO site, PSX's route-A count. The cascade's two ends are IO96B sites, as a cascade needs

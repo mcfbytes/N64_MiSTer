@@ -45,7 +45,7 @@ The core's `CONF_STR` states them; the host reads them from it as it does for th
 | 64DD IPL (`F4`) | 4 (boot IPL) or 5 | `0x30C0_0000` | `0xB0C0_0000` | `N64.sv:299`; `upstream Main support/n64/n64.cpp:1615, 2547` |
 | Savestate slot | none (`SS` field) | `0x3C00_0000`, size `0x100_0000` | `0xBC00_0000` | `N64.sv:296`; `rtl/DDR3Mux.vhd:35-41` |
 | PIF ROMs `boot0.rom`, `boot1.rom` | `0x00`, `0x40` | none: a stream into the core | none | `upstream Main user_io.cpp:1613-1617`; `N64.sv:544` |
-| `boot2.rom` | `0x80` | do not send before T20 (H8) | | `SPEC.md` section 1.2 |
+| `boot2.rom` (MPAL) | `0x80` | none: a stream into the core | none | `N64.sv` `pifrom_wraddress`; `SPEC.md` section 1.2 |
 | Game Boy transfer ROM (`F2`) | 2 | none: a stream into the core | none | `N64.sv:300` |
 | RDRAM (cheats, phase 2 only) | none | `0x3000_0000` (LPDDR4B; not in the aperture) | `0x7000_0000` through the CPU window `0x4000_0000` + `0x3000_0000` | `SPEC.md` section 2.7; `docs/DE25.md:427-430` |
 
@@ -69,7 +69,7 @@ The core's `CONF_STR` states them; the host reads them from it as it does for th
 | H5 | After a load, wait for `SHELL_STAT` bit 3 (ready) or bit 4 (failed) before the cart load, and report bit 4 to the user. PIF ROM uploads may start at once. Release the reset request before the frame that ends a cart download. | The LPDDR4B calibrates after every load, 1.19 s on the bench. Under the reset request the DDR ports answer a read with zeros, and a ROM copy started then copies zeros. The DE10's rule is the same. | `docs/DE25.md:419-426`; `sys/de25/ddr_axi4.sv:53-57, 62-63`; `sys/de25/sys_top_de25.sv:1145, 1160-1165` |
 | H6 | Before any load: clear RUN and wait for `C_HELLO` = `0x51540000`. After any load or reset: enable the PAD window again. | A load abandons a transaction in flight and can hang the HPS. The PAD enable clears on a load, a warm reboot and an HPS reset. | `docs/DE25.md:480-488, 319-323` |
 | H7 | Cheats, phase 2: poke RDRAM at CPU `0x7000_0000`. Until then offer none for this core. | With RDRAM on LPDDR4B, upstream Main's pokes at `0x3000_0000` land in unused HPS memory and do nothing. The phase-1 `CONF_STR` has no cheat lines. | `SPEC.md` section 2.7; `upstream Main support/n64/n64.cpp:1574`; `N64.sv:302-303` |
-| H8 | Until the T20 build, never send index `0x80` (`boot2.rom`) to this core. | The core stores index `0x80` over the NTSC PIF ROM slot, because it decodes `ioctl_index[6]` alone. A `boot2.rom` on the card is therefore harmful. Upstream Main sends it (`i` = 2 gives index `2 << 6`). | `N64.sv:544`; `upstream Main user_io.cpp:1613-1617`; `SPEC.md` section 1.2 |
+| H8 | Retired at T20. The core decodes `ioctl_index[7:6]` (c386c40) and stores index `0x80` in the MPAL PIF ROM slot, so upstream Main may send `boot2.rom`. | Before T20 the core decoded `ioctl_index[6]` alone and index `0x80` overwrote the NTSC slot. | `N64.sv` `pifrom_wraddress`; `SPEC.md` section 1.2 |
 | H9 | Do not rely on `vsync_adjust`, direct video, or the PLL words of command `0x20`. | The DE25 pixel clock is fixed at 148.5 MHz; the PLL words are accepted and ignored. | `docs/DE25.md:496-497` |
 
 Also from the core's choices, not numbered in the spec:
@@ -152,6 +152,5 @@ request is up (H5).
 | ends the cart download with the reset request up (H5) | the ROM copy copies zeros; the core boots a blank cart |
 | skips the visibility barrier (H2) | INFERRED: the core's ROM copy may read part of the ROM as stale data; UNMEASURED |
 | mounts the save after the download ends (H3) | the core's save load has no `img_mounted` to act on |
-| sends index `0x80` before T20 (H8) | the NTSC PIF ROM is overwritten |
 | offers cheats (H7), phase 1 | no effect, the pokes land in unused memory |
 | does not meet H10 | the SPI arms carry the OSD and the PIF and GB ROM streams; the core works, board test B3a fails |

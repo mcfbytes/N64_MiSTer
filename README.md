@@ -166,7 +166,7 @@ List of error bits:
   * Bit 28 - PI DMA attempted to write outside RDRAM
   * Bit 29 - DE25 only: VI framebuffer FIFO overflow, a framebuffer write was lost
   * Bit 30 - DE25 only: RDP color or Z write FIFO overflow, a pixel write was lost
-  * Bit 31 - DE25 only: a PLL is not locked (core, NTSC video or PAL video clock)
+  * Bit 31 - DE25 only: a PLL is not locked (core, NTSC, PAL or MPAL video clock)
 
 ## References
 

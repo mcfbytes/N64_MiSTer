@@ -2,18 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # VHDL has no preprocessor, so the DE10-byte-identical rule is checked here (de10_same.sh reads Verilog only):
 #  (a) every de25/rtl/*_a5.vhd entity has the original's name, generics and ports (text, comments and blanks aside);
-#  (b) every generic or input port added to a shared rtl/*.vhd since a3139ec has a default, and N64.sv's DE10
+#  (b) every generic or input port added to a shared rtl/*.vhd since upstream 5725381 (T20's merge) has a default, and N64.sv's DE10
 #      instance (outside MISTER_DE25 guards) sets none of the added names;
 #  (c) tb/de25/n64_copies.sh (T06), when it exists.
 # usage: tb/de25/n64_vhdl_rules.sh [ROOT]   (ROOT: a scratch tree with rtl/, de25/, N64.sv; git history comes from this repository)
-# env:   N64_VHDL_BASE (default a3139ec)
+# env:   N64_VHDL_BASE (default 5725381, the upstream commit merged last)
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 GITDIR=$(git -C "$here" rev-parse --absolute-git-dir)
 root=$(cd "${1:-$here}" && pwd)
 cd "$root"
 rc=0
-python3 -I - "$GITDIR" "${N64_VHDL_BASE:-a3139ec}" <<'PYEOF' || rc=$?
+python3 -I - "$GITDIR" "${N64_VHDL_BASE:-5725381}" <<'PYEOF' || rc=$?
 import glob, os, re, subprocess, sys
 gitdir, base = sys.argv[1:3]
 fails = 0

@@ -38,18 +38,18 @@ PYEOF
 	sh "$O/stubgen.sh"
 	# bench copies for what Quartus takes and Icarus does not: N64.sv's one-element assignment patterns on hps_io's slot
 	# arrays (dropped), its SNAC block's procedural writes to the USER_OUT and dataIn nets, sdram's inout reg
-	mkdir -p "$O/base"; git show a3139ec:N64.sv > "$O/N64_a3139ec.sv"
+	mkdir -p "$O/base"; git show 5725381:N64.sv > "$O/N64_upstream.sv"
 	python3 -I - N64.sv rtl/sdram.sv "$O" <<'PYEOF'
 import re, sys
 n64, sdr, O = sys.argv[1:4]
-for src, dst in ((n64, O + '/N64.sv'), (O + '/N64_a3139ec.sv', O + '/base/N64.sv')):
+for src, dst in ((n64, O + '/N64.sv'), (O + '/N64_upstream.sv', O + '/base/N64.sv')):
     t = open(src).read()
     t, a = re.subn(r"\.(sd_lba|sd_buff_din)\('\{\w+\}\),", '', t)
     t, b = re.subn(r'^wire dataIn;', 'reg dataIn;', t, flags=re.M)
     t, c = re.subn(r'^(\t*)USER_OUT((?:\[\d\])?) <= ', r'\1USER_OUT_r\2 <= ', t, flags=re.M)
     t, d = re.subn(r'^(/+  SNAC  /+)$', r'\1\nreg [6:0] USER_OUT_r;\nassign USER_OUT = USER_OUT_r;', t, flags=re.M)
     assert (a, b, d) == (2, 1, 1) and c == 8, (src, a, b, c, d)
-    if dst.endswith('/base/N64.sv'):   # a3139ec's list lacks the LFB inputs sys_top.v now connects; given here, so only widths differ
+    if dst.endswith('/base/N64.sv'):   # upstream's list lacks the LFB inputs sys_top.v now connects; given here, so only widths differ
         t, e = re.subn(r'^(\s*input\s+\[11:0\] HDMI_HEIGHT,)$', r'\1\n\tinput [5:0] LFB_FMT, input [31:0] LFB_BASE,'
                         r' input [11:0] LFB_WIDTH, input [11:0] LFB_HEIGHT, input [13:0] LFB_STRIDE,', t, flags=re.M)
         assert e == 1
@@ -76,7 +76,7 @@ for f in $(tr -d '\r' < sys/sys.qip |
 done
 D=$(sed -n 's/^set_global_assignment -name VERILOG_MACRO "\([A-Z0-9_]*\)=1"/-D\1/p' N64.qsf | tr '\n' ' ')
 echo "macros (N64.qsf): $D"
-# this tree's N64.sv, and a3139ec's (its own port list) in the same sys/: the warnings at the core, line numbers aside
+# this tree's N64.sv, and upstream 5725381's (its own port list) in the same sys/: the warnings at the core, line numbers aside
 elab() {   # dir
 	# shellcheck disable=SC2086
 	iverilog -g2012 -Wimplicit -Wportbind $D -I sys -I "$O" -s top_tb -o "$1/sys_top.vvp" $F "$O/sys_stubs_n64.sv" \
@@ -87,10 +87,10 @@ elab() {   # dir
 }
 elab "$O/base" || true
 elab "$O" || exit 1
-echo "a3139ec's N64.sv (LFB inputs added) in this sys/, warnings this tree's N64.sv no longer gives:"
+echo "upstream's N64.sv (LFB inputs added) in this sys/, warnings this tree's N64.sv no longer gives:"
 comm -23 "$O/base/w" "$O/w" | sed 's/^/  /'
 if comm -13 "$O/base/w" "$O/w" | grep . > "$O/new"; then
-	echo "FAIL n64_elab10: warnings a3139ec's N64.sv does not give:"; sed 's/^/  /' "$O/new"; exit 1
+	echo "FAIL n64_elab10: warnings upstream's N64.sv does not give:"; sed 's/^/  /' "$O/new"; exit 1
 fi
 if grep -E ' of emu ' "$O/w"; then echo "FAIL n64_elab10: a port width at emu"; exit 1; fi
-echo "PASSED: n64_elab10 (sys_top.v and N64.sv elaborate for the DE10; $(grep -c . "$O/w") warnings, each one also given with a3139ec's N64.sv)"
+echo "PASSED: n64_elab10 (sys_top.v and N64.sv elaborate for the DE10; $(grep -c . "$O/w") warnings, each one also given with upstream's N64.sv)"

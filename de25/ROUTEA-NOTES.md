@@ -272,3 +272,26 @@ A10 on the first beat (A10 = rnw).
 `tb/de25/n64_sdram.sh` now checks B against the model and the precharge rules instead of lockstep with the DE10 text
 (which shows about 54,000 writes into its own precharge in a 200,000-request run), with three planted faults: tRCD 1,
 the missing second beat, and each half of this fix reverted.
+
+## T20 upstream sync (2026-12-19)
+
+`origin/main` (adbf9b5, c386c40, eb5554a, 5725381) merged into `de25-n64` and into `de25-n64-de10base`, with no
+conflicts. The DE10 text is upstream's. The DE25 side:
+- `pll2_region` is `status[80:79]`.
+- `N64_DE25.qsf` sets `N64_DE25_MPAL` and the MPAL PLL's site `IOPLL_X106_Y2_N346`.
+- `N64_DE25.sdc` names the MPAL clock literally again.
+- `n64_elab`'s release arms carry `N64_DE25_MPAL`; `p1-nompal` elaborates pll2's fallback.
+- `n64_vhdl_rules` and `n64_elab10` now take upstream 5725381 as their base, not a3139ec, so upstream's own
+  `REGION` ports are not read as DE25 additions.
+- H8 is retired: c386c40 decodes `ioctl_index[7:6]`.
+
+| Check | Result |
+|---|---|
+| `n64_vhdl_rules` (base 5725381), `n64_de10_same` (base `de25-n64-de10base` after the merge) | PASS; 19 additions; 225 checks, 69 allowlisted deltas |
+| `n64_elab` (p1 p1-ddr1 p2 p1-noapost p1-nompal p1-dbg p1-ddr1-dbg), `n64_elab10` (base 5725381) | PASS; elab10 152 warnings, each also upstream's |
+| `n64_filelists`, `n64_copies`, `n64_errbits`, `n64_ghdl_top`, `n64_ioctl`, `n64_fio`, `n64_sdram` | PASS |
+| `n64_apost`, `n64_dcache`, `n64_floor`, `n64_ram`, `n64_small`, `n64_split` | PASS |
+| `port-check.py --pre N64_DE25`, `lint-a5.sh --strict --allow-missing` | PASS, 0 findings; PASS (30 listed) |
+
+`de25/tools/fwdref16788.allow` is unchanged: none of its five nets is in a file upstream changed except `n64top.vhd`,
+whose two entries (`rdram_dataWrite[3]`, `rdram_writeMask[3]`) the merge does not touch. The build's reports step is the check.
