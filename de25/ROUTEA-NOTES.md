@@ -304,3 +304,5 @@ whose two entries (`rdram_dataWrite[3]`, `rdram_writeMask[3]`) the merge does no
   clock at 266.67 MHz and the memory at 1333.33 MHz. The core's waits are unchanged. The OSD's main page names the build.
 - **Port A keeps `ddr_axi4`.** It carries posted writes, 64DD data and savestates; no game-speed read waits on it, and
   `MISTER_DE25_DDRAM_LL` costs an estimated 600 to 750 ALMs.
+- **Build B** (`N64_DE25_CONSOLEWAITS` as well): A, plus a minimum time for each kind of CPU read of RDRAM, set to land
+  on a console's figures. `de25/bench/memtime.md` has the figures, the sources and the unknowns.

@@ -13,7 +13,8 @@ entity n64top is
       use2Xclock              : std_logic;
       is_simu                 : std_logic := '0';
       DE25_ERRBITS            : std_logic := '0';
-      DE25_DBGSTAT            : std_logic := '0'   -- the error overlay shows a live status word instead
+      DE25_DBGSTAT            : std_logic := '0';  -- the error overlay shows a live status word instead
+      DE25_CONSOLEWAITS       : std_logic := '0'   -- memorymux's CONSOLEWAITS
    ); 
    port  
    (  
@@ -1640,6 +1641,10 @@ begin
    );
    
    imemorymux : entity work.memorymux
+   generic map
+   (
+      CONSOLEWAITS         => DE25_CONSOLEWAITS
+   )
    port map
    (
       clk1x                => clk1x,

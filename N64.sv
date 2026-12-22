@@ -203,7 +203,11 @@ parameter CONF_STR = {
    "-;",
 `ifdef MISTER_DE25
 `ifdef N64_DE25_MEMTEST
+`ifdef N64_DE25_CONSOLEWAITS
+   "-,Memory test B: console waits;",
+`else
    "-,Memory test A: old waits;",
+`endif
    "-;",
 `endif
 `endif
@@ -772,12 +776,18 @@ wire [7:0] n64_dbg_ext = {1'b0, DDRAM_BUSY, 2'b00, dds_busy, RESET, ~pll_unlocke
 localparam [1:0] N64_DBGSTAT = 2'd2;  // '0', the generic's default
 wire [7:0] n64_dbg_ext = 8'd0;
 `endif
+`ifdef N64_DE25_CONSOLEWAITS
+localparam [1:0] N64_CONSOLEWAITS = 2'd3;
+`else
+localparam [1:0] N64_CONSOLEWAITS = 2'd2;  // '0', the generic's default
+`endif
 `endif
 
 n64top 
 #(
 `ifdef MISTER_DE25
    .DE25_DBGSTAT(N64_DBGSTAT),
+   .DE25_CONSOLEWAITS(N64_CONSOLEWAITS),
    // Quartus Pro maps a value to a std_logic generic by enumeration position ('U' 0, 'X' 1, '0' 2, '1' 3)
    .DE25_ERRBITS(3),
    .use2Xclock(3)

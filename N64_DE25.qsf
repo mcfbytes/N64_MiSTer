@@ -58,6 +58,8 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_LL=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_FAST=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2_AP=1"
 set_global_assignment -name VERILOG_MACRO "N64_DE25_MEMTEST=1"
+# a minimum time for each kind of CPU read of RDRAM, as on a console (de25/bench/memtime.md)
+set_global_assignment -name VERILOG_MACRO "N64_DE25_CONSOLEWAITS=1"
 # Not on this board: MISTER_DUAL_SDRAM.
 # MPAL's PLL (de25/rtl/pll2.sv), with its location assignment below
 set_global_assignment -name VERILOG_MACRO "N64_DE25_MPAL=1"

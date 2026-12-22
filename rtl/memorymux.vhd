@@ -6,6 +6,10 @@ library mem;
 use work.pFunctions.all;
 
 entity memorymux is
+   generic
+   (
+      CONSOLEWAITS         : std_logic := '0'   -- '1': a RAM read's minimum time follows a console's, by kind (de25/bench/memtime.md)
+   );
    port 
    (
       clk1x                : in  std_logic;
@@ -325,6 +329,15 @@ begin
                         rdram_request   <= '1';
                         if (mem_rnw = '1') then
                            bus_slow <= 15;
+                           if (CONSOLEWAITS = '1') then
+                              if (mem_size = 4) then
+                                 bus_slow <= 22; -- instruction cache line
+                              elsif (mem_size = 2) then
+                                 bus_slow <= 20; -- data cache line
+                              elsif (mem_req64 = '1') then
+                                 bus_slow <= 17; -- uncached doubleword
+                              end if;
+                           end if;
                         else
                            bus_slow    <= 6;
                            clearRepeat <= '1';
