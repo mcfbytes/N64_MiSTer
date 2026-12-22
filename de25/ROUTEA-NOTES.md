@@ -295,3 +295,12 @@ conflicts. The DE10 text is upstream's. The DE25 side:
 
 `de25/tools/fwdref16788.allow` is unchanged: none of its five nets is in a file upstream changed except `n64top.vhd`,
 whose two entries (`rdram_dataWrite[3]`, `rdram_writeMask[3]`) the merge does not touch. The build's reports step is the check.
+
+## The memory test builds (2026-12-22)
+
+- **Framework.** Now `de25-framework-ddr` 254863e: the diff `7c9ca80..254863e -- sys de25 docs tb`. Every framework
+  path equals 254863e except the port's nine changed files, whose changes are kept.
+- **Build A** (`N64_DE25_MEMTEST`): RDRAM through the low-latency port (`MISTER_DE25_DDRAM2_LL`, `_FAST`, `_AP`), its
+  clock at 266.67 MHz and the memory at 1333.33 MHz. The core's waits are unchanged. The OSD's main page names the build.
+- **Port A keeps `ddr_axi4`.** It carries posted writes, 64DD data and savestates; no game-speed read waits on it, and
+  `MISTER_DE25_DDRAM_LL` costs an estimated 600 to 750 ALMs.
