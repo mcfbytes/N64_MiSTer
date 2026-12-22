@@ -3,7 +3,9 @@
 # Elaborates de25_top, sys_top_de25 and N64.sv (emu) under the macro sets of de25/SPEC.md section 4.2, with n64top
 # replaced by a Verilog stub made from its VHDL entity and N64.sv's instance, and the framework's bench stubs.
 # It stands where the Template's tb/de25/top.sh stood. Elaboration only: no simulation runs.
-#   p1        phase 1, the release build (N64_DE25.qsf's macros, N64_DE25_MPAL included)
+#   p1        phase 1, the release build (N64_DE25_MPAL included)
+#   p1-mema    p1 with the low-latency DDRAM2 port (memory test build A, N64_DE25.qsf's macros on that branch)
+#   p1-memb    p1-mema with N64_DE25_CONSOLEWAITS (build B)
 #   p1-ddr1   phase 1 without MISTER_DE25_DDRAM2 (the fallback build: the core's RAM on DDRAM)
 #   p2        phase 1 plus every phase 2 macro
 #   p1-noapost phase 1 with N64_DE25_NO_APOST (port A straight through, fit lever 7)
@@ -15,7 +17,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 O=${DE25_TB_OUT:-tb/out/de25}
-ARMS=${*:-p1 p1-ddr1 p2 p1-noapost p1-nompal p1-dbg p1-ddr1-dbg}
+ARMS=${*:-p1 p1-mema p1-memb p1-ddr1 p2 p1-noapost p1-nompal p1-dbg p1-ddr1-dbg}
 mkdir -p "$O"
 if [ -z "${DE25_TB_INNER:-}" ]; then
 	if command -v ghdl >/dev/null && { [ ! -f "$O/ascal_nl.v" ] || [ sys/ascal.vhd -nt "$O/ascal_nl.v" ]; }; then
@@ -166,7 +168,7 @@ SRC="$O/de25_stubs_n64.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb
  sys/ocram_blk_req.sv sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/de25_lp4b.sv
  sys/de25/de25_ddram_split.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_sdram_clk.sv sys/de25/de25_h2f_ram.sv
  sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
- sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
+ sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/lw_words.sv sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  sys/scanlines.v sys/shadowmask.sv sys/math.sv $O/osd_tb.v $O/ddr_svc_tb.sv $O/ascal_wrap.sv $O/ascal_nl.v
  $O/N64.sv rtl/sdram.sv rtl/savestate_ui.sv rtl/N64_SNAC.v $O/n64top_stub.sv $O/n64_elab_stubs.sv $DESRC"
 TXPS=$(sed -n 's/^PIX_TX_PS=\([0-9][0-9]*\)$/\1/p' de25/ip/make-ip.sh)
@@ -176,12 +178,15 @@ BASE="-DDE25_PIX_TX_PS=$TXPS -DMISTER_DE25 -DMISTER_LW -DMISTER_DE25_VIDEO -DMIS
  -DMISTER_DISABLE_VGA_SCALER -DMISTER_DISABLE_DOWNSCALE"
 MPAL="-DN64_DE25_MPAL"
 DDR2="-DMISTER_DE25_DDRAM2"
+MEMA="$DDR2 -DMISTER_DE25_DDRAM2_LL -DMISTER_DE25_DDRAM2_FAST -DMISTER_DE25_DDRAM2_AP -DN64_DE25_MEMTEST"
 P2="-DMISTER_OCRAM_SECTOR_SLOT=1 -DMISTER_OCRAM_SECTOR_FRAME=128 -DMISTER_OCRAM_SECTOR_GAP=2 -DMISTER_OCRAM_BLKSZ=2
  -DMISTER_OCRAM_MOUNT0_SLOT=0 -DMISTER_OCRAM_MOUNT_FRAME=128 -DMISTER_OCRAM_EVT -DMISTER_LW_KBM -DMISTER_DE25_DDRAM2_CPU"
 rc=0
 for arm in $ARMS; do
 	case "$arm" in
 		p1) D="$BASE $MPAL $DDR2";;
+		p1-mema) D="$BASE $MPAL $MEMA";;
+		p1-memb) D="$BASE $MPAL $MEMA -DN64_DE25_CONSOLEWAITS";;
 		p1-ddr1) D="$BASE $MPAL";;
 		p2) D="$BASE $MPAL $DDR2 $P2";;
 		p1-noapost) D="$BASE $MPAL $DDR2 -DN64_DE25_NO_APOST";;
