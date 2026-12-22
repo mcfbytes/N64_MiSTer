@@ -201,9 +201,11 @@ parameter CONF_STR = {
    "F4,N64z64n64v64binrom,Load 64DD IPL,30C00000;",
 	"F2,GBCGB ,Load GB-Transfer;",
    "-;",
+`ifdef MISTER_DE25
 `ifdef N64_DE25_MEMTEST
    "-,Memory test A: old waits;",
    "-;",
+`endif
 `endif
 `ifndef MISTER_DE25
    "C,Cheats;",

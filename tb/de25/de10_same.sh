@@ -19,7 +19,8 @@ BASE=${1:-fcdd6ff}
 O=${DE25_TB_OUT:-tb/out/de25}
 B="$O/base-$BASE"
 if [ -z "${DE25_TB_INNER:-}" ]; then
-	files=$(git diff --name-only "$BASE" -- '*.v' '*.sv' '*.vh' ':!de25' ':!sys/de25' ':!tb')
+	# a file newer than the base has no DE10 text to compare
+	files=$(git diff --name-only --diff-filter=a "$BASE" -- '*.v' '*.sv' '*.vh' ':!de25' ':!sys/de25' ':!tb')
 	rm -rf "$B" && mkdir -p "$B"
 	# the base's whole sys/ and the changed files: their `include "sys/..." resolve in the base tree
 	# shellcheck disable=SC2086
