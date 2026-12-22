@@ -90,6 +90,8 @@ preprocesses to nothing and leaves no macro defined; `MISTER_OCRAM` alone still 
 | `MISTER_LW_SAVE0_LBA_BITS` | 32 | its LBA bits kept, crossed and compared, 1-32 |
 | `MISTER_LW_SAVE1_SLOT`, `_WSRC`, `_EXTENT`, `_FRAME`, `_LBA_BITS` | absent, 256, 32 | save slot 1 (slot index 2), likewise |
 | `MISTER_LW_LANE` | absent | with `MISTER_LW`: builds the frame lane (LANE block) and its link front, `lw_link` |
+| `MISTER_LW_WORDS` | absent | PROVISIONAL. With `MISTER_LW`: the WORDS block (`lw_words.sv`) with this many roles, 1-15, and the core's `LW_WORDS_*` ports |
+| `MISTER_LW_KBM_CODES` | 0 | PROVISIONAL. The key store's code set in PAD K9 bits 2:1: 0 PS/2, 1 the core's own (Minimig: Amiga keycodes) |
 
 A save slot is declared by its `_SLOT` macro, needs its `_WSRC` and needs `MISTER_LW_SECTOR_SLOT` too. **An
 unservable geometry stops the build** (in synthesis too), naming the undefined module
@@ -108,6 +110,7 @@ analogy with a fit of an earlier revision. None of this revision has been fitted
 | L0 floor | `MISTER_LW` | the firewall, the decode, the directory and its header words, the host enable, GPI bits 25, 24 and 22, the 384-bit `HPS_BUS` | 150-200 ALMs, no block memory |
 | L1 pads | `MISTER_LW_PAD` | the PAD block, `hps_io`'s LW write arm | 150-185 ALMs, 1 M10K |
 | L1 keys (PROVISIONAL) | `MISTER_LW_KBM` | the key, mouse and trigger stores in PAD and its LW write arm, the FIFO's level | 35-45 ALMs and about 8 a pad whose triggers the core wires; PAD's M10K, 40 bits wide |
+| L1 words (PROVISIONAL) | `MISTER_LW_WORDS` | the WORDS block: its role table, a mirror and a store slot a role, two `lw_xfer` handshakes | 20-40 ALMs and a 32-bit mirror register a role; the store slots may take an MLAB |
 | L2 events | `MISTER_LW_EVT` | the EVT block, `hps_io`'s event exports, line 2 | 85-120 ALMs, 132 of its registers being the status hold on `clk_sys`; no block memory |
 | L3 SECTOR | `MISTER_LW_SECTOR_SLOT` and its geometry | the SECTOR block and its enable link, line 1, the core-side muxes, `hps_io`'s commit mark | 325-400 ALMs and about 12 per mux, 3 M10K |
 | L3 lane | `MISTER_LW_LANE` | the LANE block and its enable link, `lw_link`, line 3 | 225-255 ALMs, 3 M10K |
@@ -265,6 +268,7 @@ reads `0xDEADBEEF` and drops stores, inside the window or outside it, and an una
 | window offset | absolute LW | size | block |
 |---|---|---|---|
 | `0x00000` | `0x40000` | `0x1000` | directory: header and entries; the rest of the page reads 0 |
+| `0x01000` | `0x41000` | `0x0100` | WORDS (with `MISTER_LW_WORDS`, PROVISIONAL) |
 | `0x03000` | `0x43000` | `0x1000` | EVT (with `MISTER_LW_EVT`) |
 | `0x04000` | `0x44000` | `0x2000` | OSDBUF (with `MISTER_LW_OSD`) |
 | `0x06000` | `0x46000` | `0x1000` | LANE (with `MISTER_LW_LANE`) |
@@ -318,11 +322,12 @@ bitstream builds, so an entry's index (and its PENDING, OWNED and OPEN bits) dep
 
 | kind | block | version | offset / size | CAUSE | LINE | CAUSE_BITS | kind words |
 |---|---|---|---|---|---|---|---|
-| 1 | PAD | `0x00010001` | `0x40000` / `0x40000` | 0 | 0 | 0 | K0-K7: the honoured-opcode bitmap (K0 `0x040F000C`, K1 `0x20000000`; with `MISTER_LW_KBM`, PROVISIONAL, K0 `0x040F003C` and K2 `0x00000040`); K8 `{event FIFO, keyed slots}` = `0x00100018` in every build; K9 bit 0: the link's pad arms are not built (`MISTER_DISABLE_SPI_PAD`), bit 1: its key, mouse and trigger arms are not built (`MISTER_DISABLE_SPI_KBM`, PROVISIONAL) |
+| 1 | PAD | `0x00010001` | `0x40000` / `0x40000` | 0 | 0 | 0 | K0-K7: the honoured-opcode bitmap (K0 `0x040F000C`, K1 `0x20000000`; with `MISTER_LW_KBM`, PROVISIONAL, K0 `0x040F003C` and K2 `0x00000040`); K8 `{event FIFO, keyed slots}` = `0x00100018` in every build; K9 bit 0: the link's pad arms are not built (`MISTER_DISABLE_SPI_PAD`), bits 2:1: the key store's code set (`MISTER_LW_KBM_CODES`, PROVISIONAL), bit 3: its key, mouse and trigger arms are not built (`MISTER_DISABLE_SPI_KBM`, PROVISIONAL) |
 | 2 | SECTOR | `0x00020000` | `0x08000` / `0x08000` | `0x08000` | 1 | bit *k* per wired slot (`0x1`-`0x7`) | see SECTOR |
 | 3 | OSDBUF | `0x00020000` | `0x04000` / `0x02000` | 0 | 0 | 0 | K0 `{rows, row bytes}` = `0x00100100` (`0x00140100` with `MENU_CORE`); K1 `{FIFO entries, 0}` = `0x01000000`; K2 bit 0: the link's row writes are not built (`MISTER_DISABLE_SPI_OSD`, PROVISIONAL), else 0 |
 | 4 | EVT | `0x00020000` | `0x03000` / `0x01000` | `0x03000` | 2 | `0xF` | K0 = 4: the status words |
 | 5 | LANE | `0x00010002` | `0x06000` / `0x01000` | `0x06024` | 3 | `0x7` | see LANE |
+| 6 | WORDS | `0x00020000` | `0x01000` / `0x00100` | 0 | 0 | 0 | none; the block's own table (see WORDS) |
 
 **Walking it.** A host:
 - refuses the directory, and drives everything over SPI, on an unknown MAGIC, a major it does not know, or a
@@ -765,6 +770,42 @@ Stores must be full words (all four byte enables). Every other offset reads 0.
   RSTAT`[15:0]` reads 0. RSTAT as a whole is no drain test: `reply_drops` is a free-running count that nothing
   clears (an ENABLE neither), so after one dropped reply RSTAT never reads 0 again until the count wraps.
 
+### WORDS block (kind 6, PROVISIONAL)
+
+A core's own LW registers, each named by a role: a host touches only the words the table lists, and a role it does
+not know is skipped. `MISTER_LW_WORDS=N` builds it with N roles (1-15; more stops the build at
+`lw_words_more_than_15_roles`). Without the macro no file carries a word of it: the window has no `WORDS_N` parameter
+and the download player no fence, so an LW build without WORDS preprocesses as before it.
+
+| block offset | word |
+|---|---|
+| `+0x00` | count N |
+| `+0x04 + 8i` | role *i*'s descriptor: `use[15:0] \| protocol[23:16] \| dir[24]` (dir 1 = the host writes it) |
+| `+0x08 + 8i` | role *i*'s byte offset in the block: `0x80 + 4i` in this build |
+| `+0x80 + 4i` | role *i*'s word |
+
+Every other word reads 0. The `use` and `protocol` numbers are the host's: a core lists the roles it serves, and a
+host defines what each number means.
+
+- **Reads have no side effect.** A read role's word is a mirror: a sweep on `clk_sys` sends each role's value through
+  one held-data handshake (`lw_xfer`), so a value the core set is readable within one sweep (N handshakes, about
+  6 `clk_sys` cycles each). A write role reads 0.
+- **Stores:** a full-width store under the enable to a write role's word. Each role keeps the last word stored and a
+  dirty bit; a drain sends one `{role, word}` at a time to `clk_sys`, where the core sees `LW_WORDS_WE` for one
+  cycle with `LW_WORDS_WI` and `LW_WORDS_WD`. Back-to-back stores to one role may merge: the last word always arrives,
+  in order. A store to a read role, a partial store, and a store outside the roles are ignored.
+- **The core's ports** (`emu_ports.vh`): `LW_WORDS_ROLE[32N-1:0]` the descriptors (constants), `LW_WORDS_RD[32N-1:0]`
+  the read roles' values on `clk_sys`, and the store strobe above.
+- **A table a host refuses:** a count whose table does not fit the block, an offset not 4-aligned, inside the table or
+  outside the block, one `{use, protocol}` named twice, or a descriptor with bits 31:25 set. The block's own offsets
+  always pass; the descriptors are the core's, so a core lists each role once. `tb/words_tb.sv` (arm WD of
+  `tb/run.sh`) reads every table it builds under these rules, and `tb/wfence_tb.sv` the fence below.
+- **The ring-1 fence** (with `MISTER_OCRAM_FIO`): the sweep's launch pulse (`words_tick`, one per role) goes to the
+  download player (`hps_ocram_rx`'s `w_tick`, its `WORDS_N`). A frame's last answer, so its C_IDX[1] store, waits
+  N + 1 launches after the select drops: every role is relaunched after the record's effect and the last one has
+  landed in its mirror, so a WORDS read after PLAYED sees the record's effect. At N = 8 this is about 30 `clk_sys`
+  cycles (1.1 µs at 28 MHz), once per record; N = 15 is about 2 µs.
+
 ## Hooking the SECTOR block
 
 The block replaces the HPS side of one `hps_io` slot. The core keeps its own reader. `sys/lw_blk_mux.sv` sits
@@ -790,7 +831,7 @@ lw_blk_mux blk_lw
   request again while the previous request's acknowledge is still high (it reset and restarted mid-block) sees no
   acknowledge and no strobe for it until that acknowledge has fallen, then gets it as a fresh request. The normal
   path, a request raised after the acknowledge fell, has the same cycles. Bench cases `save_restart(1)` and
-  `save_restart(2)` (a read and a write raised under a stale acknowledge) are written, not yet run.
+  `save_restart(2)` (a read and a write raised under a stale acknowledge) pass in `tb/run.sh`'s LW arms.
 - **The mux only switches between requests.** While the host's EN is off, everything passes through to `hps_io` and
   SPI serves the slot. Each slot's mux switches only while the slot is idle and its SPI ack is low, and moves to
   the LW side only while `hps_io`'s commit mark reads 0: from a GET_SDSTAT answer that shows the SPI host a request
@@ -995,8 +1036,8 @@ slots 2 and 3 (1 KB and 768-byte frames). They cover:
   (plain, rotated, the info box and the `MENU_CORE` header rows), the FIFO full with `clk_sys` stopped, and queued
   bytes discarded when the enable falls.
 
-Cases added by the latest correctness fixes, each written and **not yet run** (UNMEASURED; the owner runs every
-bench once all fixes are in): `save_restart(1)` and `save_restart(2)` (the stale-ack filter on the LW save route);
+Cases added by the latest correctness fixes, each passing in arms 0, 1, L and every R arm (Icarus, every seed):
+`save_restart(1)` and `save_restart(2)` (the stale-ack filter on the LW save route);
 `sec_view_close` and `lane_view_cases` (b) and (c) (a BEGIN, WACK or lane frame met after the enable's fall is not
 started); and `sec_accept_idle` and `sec_accept_fall` (ACCEPT's state from configuration and after the fall). The
 OCRAM-side cases are listed in docs/OCRAM_MAILBOX.md.

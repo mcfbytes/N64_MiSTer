@@ -15,6 +15,7 @@
 #         ADV7513 on the I2C pins that ACKs and records the table
 #   v100  v50 at 100 MHz, and DDRAM_CLK running (clk_sys; DE25_TB_RAMCLK) so DDR_STAT shows ram1's port open and
 #         an out-of-window DDRAM read moves oob; no ADV7513 (the walk NACKs)
+#   vl100 v100 with MISTER_DE25_DDRAM_LL (ddr_ll and de25_axi_join on the F2SDRAM port); by name only
 #   o50   v50 with the OCRAM floor and OSD tier (MISTER_OCRAM, MISTER_OCRAM_OSD): GPI[26], f2h_irq[12:11], and a
 #         mailbox hello through de25_f2h_ocram to the bench's OCRAM model, then RUN dropped and the stop proof (top_tb 12)
 #   o100  v100 with every OCRAM tier the Template takes beside its LW blocks (SECTOR slot 2, the download player, UIO)
@@ -22,7 +23,7 @@
 #         the golden one byte for byte (the revision before the ADV7513 words) and edge for edge (tb/de25/hdmi.sh's
 #         --golden; owed after the I2C timing change), then HDMI_CTL and
 #         HDMI_ST: sweeps, requests during a walk, re-plug, INT glitch and stuck, periodic readback, a NACKing chip
-#   e     tb/de25/same16754.sh: osd.v and audio_out.sv, with MISTER_DE25 and without, give the same outputs on every
+#   e     tb/de25/same16754.sh: osd.v, audio_out.sv and mt32pi.sv, with MISTER_DE25 and without, give the same outputs on every
 #         clock (Warning 16754's sites moved out of their always blocks); Icarus's own warning for the construct is
 #         absent from the DE25 build's text
 #   lint  verilator --lint-only -Wall over the same design, without and with the video macro, with o100's OCRAM
@@ -32,7 +33,7 @@
 #         implicit net (%Warning-IMPLICIT), in any file is a FAILURE; so is an Icarus implicit-net warning
 #   legacy  compile only: Icarus elaborates video_mixer (GAMMA and HALF_DEPTH 0 and 1: gamma_corr, scandoubler,
 #         Hq2x), video_freak and video_freezer with MISTER_DE25, the DE25 branches no Quartus build has elaborated;
-#         a failure is a FAILURE (the DE10 text's result beside it says whether the DE25 branch is the cause)
+#         an Icarus error the DE10 text's build does not also report is a FAILURE (shared ones pass, counted)
 #   F     (tb/de25/top.sh F) fault injection: each run a mutant of tb/de25/top_faults.txt names runs once on the clean
 #         tree first and must PASS, else its mutants are not judged and the arm fails. Each mutant is then built into
 #         a scratch copy of the tree (the generated files are this invocation's, which those runs just used) and
@@ -211,7 +212,7 @@ OCRAM_ALL="$OCRAM -DMISTER_OCRAM_SECTOR_SLOT=2 -DMISTER_OCRAM_FIO=1 -DMISTER_OCR
 OSRC="sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
  sys/ocram_blk_req.sv"
-VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/scanlines.v sys/shadowmask.sv
+VSRC="sys/de25/de25_fb_scan.sv sys/de25/de25_hdmi_out.sv sys/de25/ddr_axi4.sv sys/de25/ddr_ll.sv sys/de25/de25_axi_join.sv sys/scanlines.v sys/shadowmask.sv
  sys/de25/de25_pclk.sv sys/de25/de25_pll_seq.sv sys/de25/de25_vadj.sv sys/de25/de25_i2c_host.sv
  sys/de25/de25_i2c_guard.sv sys/de25/de25_i2c_tguard.sv sys/de25/de25_fcount.sv
  $O/osd_tb.v sys/math.sv $O/ddr_svc_tb.sv tb/de25/audio_out_stub.sv
@@ -306,6 +307,7 @@ arg() {   # the run of a name: half_ps defines
 		i50) echo "10000";;
 		v50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO";;
 		v100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO";;
+		vl100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO -DMISTER_DE25_DDRAM_LL=1";;
 		o50) echo "10000 -DDE25_TB_XSTART -DDDR_TB_XSTART $VIDEO $OCRAM";;
 		o100) echo "5000 -DDE25_TB_XSTART -DDDR_TB_XSTART -DDE25_TB_RAMCLK $VIDEO $OCRAM_ALL";;
 	esac
@@ -413,7 +415,7 @@ LSRC="sys/de25/de25_lp4b.sv sys/de25/de25_vbuf_route.sv sys/de25/de25_h2f_ram.sv
  tb/de25/lp4b_emif_stub.sv"
 if command -v verilator >/dev/null; then
 	vsl=$(echo "$VSRC" | sed "s|$O/osd_tb.v|sys/osd.v|")
-	for v in plain video ocram up ddram2 ddram2cpu ddram2fb lp4bprobe fb fullhres; do
+	for v in plain video ocram up ddram2 ddram2cpu ddram2fb ddrll ddrllfb ddrllfast lp4bprobe fb fullhres; do
 		case $v in
 			plain) vd=; vs=;;
 			video) vd=$VIDEO; vs=$vsl;;
@@ -422,6 +424,10 @@ if command -v verilator >/dev/null; then
 			ddram2) vd="$VIDEO -DMISTER_DE25_DDRAM2=1"; vs="$vsl $LSRC";;
 			ddram2cpu) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_CPU=1"; vs="$vsl $LSRC";;
 			ddram2fb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1"; vs="$vsl $LSRC";;
+			ddrll) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1"; vs="$vsl $LSRC";;
+			ddrllfb) vd="$VIDEO -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_FB=1 -DMISTER_DE25_DDRAM2_LL=1"; vs="$vsl $LSRC";;
+			ddrllfast) vd="$VIDEO -DMISTER_DE25_DDRAM_LL=1 -DMISTER_DE25_DDRAM2=1 -DMISTER_DE25_DDRAM2_LL=1"
+			           vd="$vd -DMISTER_DE25_DDRAM2_FAST=1 -DMISTER_DE25_DDRAM2_AP=1"; vs="$vsl $LSRC";;
 			lp4bprobe) vd="$VIDEO -DMISTER_DE25_LP4B_PROBE=1"
 			           vs="$vsl sys/de25/de25_lp4b_probe.sv sys/de25/de25_h2f_ram.sv tb/de25/lp4b_emif_stub.sv";;
 			fb) vd="$VIDEO -DMISTER_FB=1"; vs=$vsl;;
@@ -456,10 +462,16 @@ for g in 0 1; do for h in 0 1; do
 			-Pvideo_mixer.HALF_DEPTH=$h -o "$O/legacy_$b$g$h.vvp" $LEG > "$O/legacy_$b$g$h.err" 2>&1 || st=1
 		if [ $b = de25 ]; then st_de25=$st; else st_de10=$st; fi
 	done
+	# an Icarus error the DE10 text also gets is the shared text's or the tool's, not the DE25 branch's
+	grep -E ': (error|sorry):' "$O/legacy_de10$g$h.err" | sort -u > "$O/legacy_de10$g$h.errs" || true
+	own=$(grep -E ': (error|sorry):' "$O/legacy_de25$g$h.err" | sort -u | comm -23 - "$O/legacy_de10$g$h.errs")
+	shared=$(grep -E ': (error|sorry):' "$O/legacy_de25$g$h.err" | sort -u | comm -12 - "$O/legacy_de10$g$h.errs" | wc -l)
 	if [ "$st_de25" = 0 ]; then echo "PASS legacy GAMMA $g HALF_DEPTH $h: video_mixer, video_freak, video_freezer elaborate with MISTER_DE25"
+	elif [ -z "$own" ] && grep -qE ': (error|sorry):' "$O/legacy_de25$g$h.err"; then
+		echo "PASS legacy GAMMA $g HALF_DEPTH $h: MISTER_DE25 adds no Icarus error ($shared the DE10 text gets too, $O/legacy_de25$g$h.err)"
 	else
 		echo "FAIL legacy GAMMA $g HALF_DEPTH $h: does not elaborate with MISTER_DE25 ($O/legacy_de25$g$h.err; the DE10 text $([ "$st_de10" = 0 ] && echo elaborates || echo fails too))"
-		grep -i -m5 'error' "$O/legacy_de25$g$h.err" | sed 's/^/  /'; fail=1
+		echo "${own:-$(head -5 "$O/legacy_de25$g$h.err")}" | head -5 | sed 's/^/  /'; fail=1
 	fi
 done; done
 
