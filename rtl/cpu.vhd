@@ -2747,8 +2747,9 @@ begin
                      if (decodecalcMULT = '1') then
                         hilocalc <= HILOCALC_MULT;
                         mulsign  <= '1';
-                        mul1     <= std_logic_vector(resize(signed(value1(31 downto 0)), 64));
-                        mul2     <= std_logic_vector(resize(signed(value2(31 downto 0)), 64));
+                        -- console: 64 x 35 bit signed, seen only when a source is not a sign extended word
+                        mul1     <= std_logic_vector(value1);
+                        mul2     <= std_logic_vector(resize(signed(value2(34 downto 0)), 64));
                         hiloWait <= 4;
                         stall3   <= '1';
                      end if;
@@ -2801,7 +2802,7 @@ begin
                         hiloWait    <= 36;
                         stall3      <= '1';
                         DIVdividend <= resize(signed(value1(31 downto 0)), 65);
-                        DIVdivisor  <= resize(signed(value2(31 downto 0)), 65);
+                        DIVdivisor  <= resize(signed(value2), 65); -- console: the whole register divides
                         hilocalc    <= HILOCALC_DIV;
                         DIVstart    <= '1';
                      end if;

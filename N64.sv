@@ -203,7 +203,10 @@ parameter CONF_STR = {
    "-;",
 `ifdef MISTER_DE25
 `ifdef N64_DE25_MEMTEST
-`ifdef N64_DE25_CONSOLERDP
+`ifdef N64_DE25_CONSOLESI
+   "-,Test F: console controllers;",
+   "O[108],Drawing Speed,Core,Console;",
+`elsif N64_DE25_CONSOLERDP
    "-,Test E: console drawing speed;",
    "O[108],Drawing Speed,Core,Console;",
 `elsif N64_DE25_CONSOLEADD
@@ -803,6 +806,11 @@ localparam [1:0] N64_CONSOLERDP = 2'd3;
 `else
 localparam [1:0] N64_CONSOLERDP = 2'd2;
 `endif
+`ifdef N64_DE25_CONSOLESI
+localparam [1:0] N64_CONSOLESI = 2'd3;
+`else
+localparam [1:0] N64_CONSOLESI = 2'd2;
+`endif
 `endif
 
 n64top 
@@ -815,6 +823,7 @@ n64top
    .DE25_CONSOLEMULD(N64_CONSOLECPU),
    .DE25_CONSOLEADD(N64_CONSOLEADD),
    .DE25_CONSOLERDP(N64_CONSOLERDP),
+   .DE25_CONSOLESI(N64_CONSOLESI),
    // Quartus Pro maps a value to a std_logic generic by enumeration position ('U' 0, 'X' 1, '0' 2, '1' 3)
    .DE25_ERRBITS(3),
    .use2Xclock(3)

@@ -6,7 +6,7 @@
 #   p1        phase 1, the release build (N64_DE25_MPAL included)
 #   p1-mema    p1 with the low-latency DDRAM2 port (memory test build A, N64_DE25.qsf's macros on that branch)
 #   p1-memb    p1-mema with N64_DE25_CONSOLEWAITS (build B)
-#   p1-meme    p1-memb with the console CPU and drawing speed macros (build E)
+#   p1-meme    p1-memb with the console CPU and drawing speed macros (builds E, F)
 #   p1-ddr1   phase 1 without MISTER_DE25_DDRAM2 (the fallback build: the core's RAM on DDRAM)
 #   p2        phase 1 plus every phase 2 macro
 #   p1-noapost phase 1 with N64_DE25_NO_APOST (port A straight through, fit lever 7)
@@ -188,7 +188,7 @@ for arm in $ARMS; do
 		p1) D="$BASE $MPAL $DDR2";;
 		p1-mema) D="$BASE $MPAL $MEMA";;
 		p1-memb) D="$BASE $MPAL $MEMA -DN64_DE25_CONSOLEWAITS";;
-		p1-meme) D="$BASE $MPAL $MEMA -DN64_DE25_MEMTEST -DN64_DE25_CONSOLEWAITS -DN64_DE25_CONSOLECPU -DN64_DE25_CONSOLEADD -DN64_DE25_CONSOLERDP";;
+		p1-meme) D="$BASE $MPAL $MEMA -DN64_DE25_MEMTEST -DN64_DE25_CONSOLEWAITS -DN64_DE25_CONSOLECPU -DN64_DE25_CONSOLEADD -DN64_DE25_CONSOLERDP -DN64_DE25_CONSOLESI";;
 		p1-ddr1) D="$BASE $MPAL";;
 		p2) D="$BASE $MPAL $DDR2 $P2";;
 		p1-noapost) D="$BASE $MPAL $DDR2 -DN64_DE25_NO_APOST";;

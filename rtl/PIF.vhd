@@ -6,6 +6,10 @@ use STD.textio.all;
 library mem;
 
 entity pif is
+   generic
+   (
+      CONSOLESI            : std_logic := '0'  -- a console's controller times
+   );
    port 
    (
       clk1x                : in  std_logic;
@@ -145,6 +149,7 @@ architecture arch of pif is
       CIC_RESPONSE2,
       CIC_WRITEBACK,
       
+      EXTCOMM_FINISH,
       EXTCOMM_FETCHNEXT,
       EXTCOMM_EVALREAD,
       EXTCOMM_EVALCOMMAND,
@@ -188,6 +193,7 @@ architecture arch of pif is
    signal startup_complete          : std_logic := '0';
    
    signal slowcnt                   : integer range 0 to 32767;
+   signal EXT_answered              : std_logic := '0'; -- a controller has answered in this read
    
    signal SIPIF_write_latched       : std_logic := '0';
    signal SIPIF_read_latched        : std_logic := '0';
@@ -653,6 +659,8 @@ begin
                when EVALREAD =>
                   state   <= CHECKDONE;
                   slowcnt <= 13600;
+                  if (CONSOLESI = '1') then slowcnt <= 12665; end if;
+                  EXT_answered <= '0';
                   if (ram_q_b(1) = '1') then -- CIC-NUS-6105 challenge/response
                      if (CICTYPE = CIC_TYPE_6105 or CICTYPE = CIC_TYPE_7105) then
                         state      <= CIC_FIRST1;
@@ -773,8 +781,16 @@ begin
                 
                when EXTCOMM_EVALCOMMAND =>
                   slowcnt <= 1420;
-                  if (EXT_index = 63 or ram_q_b = x"FE") then
+                  if (CONSOLESI = '1') then
+                     slowcnt <= 1400;
+                     if (ram_q_b = x"00" and EXT_channel = 4) then slowcnt <= 519; end if;
+                  end if;
+                  if (EXT_index = 63 or ram_q_b = x"FE" or (CONSOLESI = '1' and EXT_channel > 4)) then -- a console has 5 channels
                      state     <= CHECKDONE;
+                     if (CONSOLESI = '1' and EXT_answered = '1') then
+                        state   <= EXTCOMM_FINISH;
+                        slowcnt <= 2970;
+                     end if;
                      EXT_index <= (others => '0');
                      if (pifreadmode = '0') then
                         ram_wren_b    <= '1';
@@ -793,6 +809,11 @@ begin
                      EXT_index     <= EXT_index + 1;
                      ram_address_b <= std_logic_vector(EXT_index + 1);
                      EXT_send      <= unsigned(ram_q_b(5 downto 0));
+                  end if;
+               
+               when EXTCOMM_FINISH =>
+                  if (slowcnt = 0) then
+                     state <= CHECKDONE;
                   end if;
                
                when EXTCOMM_RECEIVEREAD =>
@@ -1176,6 +1197,15 @@ begin
                   EXT_channel   <= EXT_channel + 1;
                   EXT_index     <= EXT_index + 1;
                   slowcnt       <= 1420;
+                  -- measured with replies of 3 and 4 bytes; longer ones are taken as 4
+                  if (CONSOLESI = '1' and EXT_channel < 4 and EXT_valid = '1') then
+                     EXT_answered <= '1';
+                     if (EXT_receive < 4) then
+                        slowcnt <= 6373 + 567 * to_integer(EXT_receive(1 downto 0));
+                     else
+                        slowcnt <= 8641;
+                     end if;
+                  end if;
             
             end case;
             

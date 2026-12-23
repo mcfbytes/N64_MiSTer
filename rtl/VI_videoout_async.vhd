@@ -125,6 +125,11 @@ begin
          videoout_reports_s3  <= videoout_reports_s2;
          videoout_reports_1x  <= videoout_reports_s3;   
          
+         -- a sample taken while vpos changes may mix two lines: two equal samples are needed
+         if (videoout_reports_s2.VI_CURRENT /= videoout_reports_s3.VI_CURRENT) then
+            videoout_reports_1x.VI_CURRENT <= videoout_reports_1x.VI_CURRENT;
+         end if;
+         
          videoout_reports_1x.newLine  <= '0';
          if (videoout_reports_s3.newLine = '0' and videoout_reports_s2.newLine = '1') then
             videoout_reports_1x.newLine  <= '1';

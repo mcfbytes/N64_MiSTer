@@ -5,6 +5,10 @@ use IEEE.numeric_std.all;
 library mem;
 
 entity SI is
+   generic
+   (
+      CONSOLESI            : std_logic := '0'  -- a console's DMA write times
+   );
    port 
    (
       clk1x            : in  std_logic;
@@ -77,7 +81,7 @@ architecture arch of SI is
    signal state                  : tState := IDLE;
    
    signal nextDMAisRead          : std_logic := '0';
-   signal nextDMATime            : integer range 0 to 2047 := 0;
+   signal nextDMATime            : integer range 0 to 4095 := 0;
    signal pifIndex               : unsigned(5 downto 0) := (others => '0');
    signal dataLatch              : std_logic_vector(63 downto 0) := (others => '0');
    signal piframCheck            : unsigned(10 downto 0) := (others => '0');
@@ -160,6 +164,10 @@ begin
                      SI_STATUS_DMA_busy <= '1';
                      nextDMAisRead      <= '0';
                      nextDMATime        <= 2047;
+                     if (CONSOLESI = '1') then
+                        nextDMATime     <= 2135;
+                        if (unsigned(bus_dataWrite(10 downto 6)) = 31) then nextDMATime <= 4056; end if; -- PIF RAM
+                     end if;
                      
                   when x"00018" => SI_STATUS_IRQ     <= '0';
                   when others   => null;                  

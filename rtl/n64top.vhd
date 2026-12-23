@@ -19,7 +19,8 @@ entity n64top is
       DE25_CONSOLECVTSD       : std_logic := '0';
       DE25_CONSOLEMULD        : std_logic := '0';
       DE25_CONSOLEADD         : std_logic := '0';
-      DE25_CONSOLERDP         : std_logic := '0'   -- RDP's CONSOLESPEED
+      DE25_CONSOLERDP         : std_logic := '0';  -- RDP's CONSOLESPEED
+      DE25_CONSOLESI          : std_logic := '0'   -- SI's and PIF's CONSOLESI
    ); 
    port  
    (  
@@ -1135,6 +1136,10 @@ begin
    );
       
    iSI : entity work.SI
+   generic map
+   (
+      CONSOLESI            => DE25_CONSOLESI
+   )
    port map
    (
       clk1x                => clk1x,        
@@ -1357,6 +1362,10 @@ begin
    toPIF_data             <= toPIF_dataSNAC    when (snac = '1') else toPIF_dataUSB;
    
    iPIF : entity work.PIF
+   generic map
+   (
+      CONSOLESI            => DE25_CONSOLESI
+   )
    port map
    (
       clk1x                => clk1x,        
