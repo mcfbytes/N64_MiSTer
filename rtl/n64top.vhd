@@ -14,7 +14,11 @@ entity n64top is
       is_simu                 : std_logic := '0';
       DE25_ERRBITS            : std_logic := '0';
       DE25_DBGSTAT            : std_logic := '0';  -- the error overlay shows a live status word instead
-      DE25_CONSOLEWAITS       : std_logic := '0'   -- memorymux's CONSOLEWAITS
+      DE25_CONSOLEWAITS       : std_logic := '0';  -- memorymux's CONSOLEWAITS
+      DE25_CONSOLELOADS       : std_logic := '0';  -- cpu's generics of these names
+      DE25_CONSOLECVTSD       : std_logic := '0';
+      DE25_CONSOLEMULD        : std_logic := '0';
+      DE25_CONSOLEADD         : std_logic := '0'
    ); 
    port  
    (  
@@ -1758,6 +1762,13 @@ begin
    );
 
    icpu : entity work.cpu
+   generic map
+   (
+      CONSOLELOADS         => DE25_CONSOLELOADS,
+      CONSOLECVTSD         => DE25_CONSOLECVTSD,
+      CONSOLEMULD          => DE25_CONSOLEMULD,
+      CONSOLEADD           => DE25_CONSOLEADD
+   )
    port map
    (
       clk1x                => clk1x,

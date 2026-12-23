@@ -7,6 +7,10 @@ library mem;
 use work.pFunctions.all;
 
 entity cpu_datacache is
+   generic
+   (
+      PIPELOADS         : std_logic := '0'   -- '1': a read may follow a read, the next address is on tag_addr while this one is read
+   );
    port 
    (
       clk1x             : in  std_logic;
@@ -79,6 +83,9 @@ architecture arch of cpu_datacache is
    signal tag_compare      : std_logic_vector(21 downto 0);
 
    signal read_hit         : std_logic;
+   signal read_rot         : unsigned(2 downto 0);
+   signal cache_b_state    : std_logic;
+   signal cache_b_hold     : std_logic;
    
    signal tag_addr_1       : unsigned(31 downto 0) := (others => '0');
    signal tag_addr_low     : unsigned(3 downto 0) := (others => '0');
@@ -267,8 +274,12 @@ begin
       );
    end generate;
    
-   cache_address_b <= std_logic_vector(tag_read_addr(12 downto 3)) when (state /= IDLE) else 
-                      std_logic_vector(tag_addr_1(12 downto 3)) when (ce_fetch = '0' or write_ena = '1') else 
+   -- PIPELOADS: a read that can't finish in its first cycle is read again, and READWAIT already reads for the next one
+   cache_b_state   <= '1' when (state /= IDLE and (PIPELOADS = '0' or state /= READWAIT)) else '0';
+   cache_b_hold    <= '1' when (PIPELOADS = '1' and read_ena = '1' and (write_ena_1 = '1' or slow_on = '1')) else '0';
+   
+   cache_address_b <= std_logic_vector(tag_read_addr(12 downto 3)) when (cache_b_state = '1') else 
+                      std_logic_vector(tag_addr_1(12 downto 3)) when (ce_fetch = '0' or write_ena = '1' or cache_b_hold = '1') else 
                       std_logic_vector(tag_addr(12 downto 3));
                
   
@@ -293,14 +304,17 @@ begin
                       '1' when (writeMode = '0' and state = FILL and ram_done = '1') else 
                       '0';
    
-   read_data       <= cache_q_b                        when (RW_addr(2 downto 0) = "000") else
-                      8x"0"  & cache_q_b(63 downto  8) when (RW_addr(2 downto 0) = "001") else
-                      16x"0" & cache_q_b(63 downto 16) when (RW_addr(2 downto 0) = "010") else
-                      24x"0" & cache_q_b(63 downto 24) when (RW_addr(2 downto 0) = "011") else
-                      32x"0" & cache_q_b(63 downto 32) when (RW_addr(2 downto 0) = "100") else
-                      40x"0" & cache_q_b(63 downto 40) when (RW_addr(2 downto 0) = "101") else
-                      48x"0" & cache_q_b(63 downto 48) when (RW_addr(2 downto 0) = "110") else
-                      56x"0" & cache_q_b(63 downto 56); -- when (RW_addr(2 downto 0) = "111")
+   -- PIPELOADS: RW_addr is the next instruction's once the read has left IDLE
+   read_rot        <= ram_reqAddr(2 downto 0) when (PIPELOADS = '1' and state /= IDLE) else RW_addr(2 downto 0);
+
+   read_data       <= cache_q_b                        when (read_rot = "000") else
+                      8x"0"  & cache_q_b(63 downto  8) when (read_rot = "001") else
+                      16x"0" & cache_q_b(63 downto 16) when (read_rot = "010") else
+                      24x"0" & cache_q_b(63 downto 24) when (read_rot = "011") else
+                      32x"0" & cache_q_b(63 downto 32) when (read_rot = "100") else
+                      40x"0" & cache_q_b(63 downto 40) when (read_rot = "101") else
+                      48x"0" & cache_q_b(63 downto 48) when (read_rot = "110") else
+                      56x"0" & cache_q_b(63 downto 56); -- when (read_rot = "111")
    
    CachecommandStall <= '1' when (CacheCommandEna = '1' and CacheCommand = 5x"01") else
                         '1' when (CacheCommandEna = '1' and CacheCommand = 5x"05") else
@@ -374,6 +388,11 @@ begin
                   tag_data_cmd   <= write_ena & '1' & std_logic_vector(RW_addr(31 downto 12)); -- default for fill
                   tag_addr_cmd   <= std_logic_vector(tag_addr_1(12 downto 4)); 
                   writeback_addr <= unsigned(tag_compare(19 downto 0)) & RW_addr(11 downto 4) & "0000";
+                  
+                  -- PIPELOADS: port b isn't at the next read's address when this one ends
+                  if (PIPELOADS = '1' and read_ena = '1' and (read_hit = '0' or slow_on = '1')) then
+                     write_ena_1 <= '1';
+                  end if;
                   
                   if ((read_ena = '1' or write_ena = '1') and read_hit = '0') then
                      if (tag_compare(21) = '1') then

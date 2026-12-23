@@ -7,6 +7,13 @@ use work.pFunctions.all;
 use work.pexport.all;
 
 entity cpu is
+   generic
+   (
+      CONSOLELOADS          : std_logic := '0';  -- '1': a cached load takes 1 cycle and stalls only an instruction that uses it
+      CONSOLECVTSD          : std_logic := '0';  -- '1': CVT.S.D takes 2 cycles instead of 4
+      CONSOLEMULD           : std_logic := '0';  -- '1': MUL.D takes 8 cycles instead of 6
+      CONSOLEADD            : std_logic := '0'   -- '1': ADD and SUB take 3 cycles instead of 5
+   );
    port 
    (
       clk1x                 : in  std_logic;
@@ -410,6 +417,19 @@ architecture arch of cpu is
    signal decRequiresFPUreg1           : std_logic; 
    signal decRequiresFPUreg2           : std_logic;
    signal decFPUForwardUse             : std_logic;
+   
+   -- CONSOLELOADS
+   signal decLoadUse                   : std_logic;
+   signal decUsesRS                    : std_logic;
+   signal decUsesRT                    : std_logic;
+   signal decUsesFS                    : std_logic;
+   signal decUsesFT                    : std_logic;
+   signal decUsesFD                    : std_logic;
+   signal decodeFPUValue1Fwd           : unsigned(63 downto 0);
+   signal decodeFPUValue2Fwd           : unsigned(63 downto 0);
+   signal writebackFPUMatch1           : std_logic := '0';
+   signal writebackFPUMatch2           : std_logic := '0';
+   signal cop1_stage4_deferred         : std_logic := '0';
             
    -- stage 3   
    signal value2_muxedSigned           : unsigned(63 downto 0);
@@ -609,6 +629,7 @@ architecture arch of cpu is
    signal read4_oldData                : unsigned(63 downto 0);
    signal read4_cop1_readEna           : std_logic;
    signal read4_cop1_target            : unsigned(4 downto 0);
+   signal read4_cop1_targetFR          : unsigned(4 downto 0);
    signal read4_useLoadType            : CPU_LOADTYPE;
    signal read4_useTarget              : unsigned(4 downto 0);
    
@@ -1219,6 +1240,26 @@ begin
    decFPUForwardUse <= (decodeFPUCommandEnable or decodeFPUTransferEnable) when (decRequiresFPUreg1 = '1' and decodeFPUTarget(4 downto 1) = decFPUSource1(4 downto 1)) else
                        (decodeFPUCommandEnable or decodeFPUTransferEnable) when (decRequiresFPUreg2 = '1' and decodeFPUTarget(4 downto 1) = decFPUSource2(4 downto 1)) else
                        '0';
+
+   -- the console compares the raw rs and rt fields with a load's target, whether the instruction reads them or not
+   decUsesRS <= '0' when (decOP = 16#02# or decOP = 16#03# or decOP = 16#10# or decOP = 16#11# or decOP = 16#12#) else '1';
+   decUsesRT <= '0' when (decOP = 16#02# or decOP = 16#03# or (decOP = 16#11# and decSource1(4 downto 3) /= 0)) else
+                '0' when (decOP = 16#31# or decOP = 16#35# or decOP = 16#39# or decOP = 16#3D#) else
+                '1';
+   
+   -- FPU registers read, or written ahead of the load
+   decUsesFS <= '1' when (decRequiresFPUreg1 = '1' or (decOP = 16#11# and decSource1(4 downto 1) = 2)) else '0';
+   decUsesFT <= '1' when (decOP = 16#39# or decOP = 16#3D#) else
+                '1' when (decOP = 16#11# and decSource1(4) = '1' and (decFunct(5 downto 2) = 0 or decFunct(5 downto 4) = 3)) else
+                '0';
+   decUsesFD <= '1' when (decOP = 16#11# and decSource1(4) = '1' and decFunct(5 downto 4) /= 3) else '0';
+   
+   decLoadUse <= '1' when (decodeCOP1ReadEnable = '1' and decUsesFS = '1' and decodeSource2(4 downto 1) = decFPUSource1(4 downto 1)) else
+                 '1' when (decodeCOP1ReadEnable = '1' and decUsesFT = '1' and decodeSource2(4 downto 1) = decFPUSource2(4 downto 1)) else
+                 '1' when (decodeCOP1ReadEnable = '1' and decUsesFD = '1' and decodeSource2(4 downto 1) = decShamt(4 downto 1)) else
+                 '1' when (decodeCOP1ReadEnable = '0' and decUsesRS = '1' and decodeTarget = decSource1 and decodeTarget > 0) else
+                 '1' when (decodeCOP1ReadEnable = '0' and decUsesRT = '1' and decodeTarget = decSource2 and decodeTarget > 0) else
+                 '0';
 
    process (clk93)
    begin
@@ -2088,6 +2129,19 @@ begin
              writebackData when (writebackForwardValue2 = '1') else 
              decodeValue2;
    
+   -- CONSOLELOADS: a load's FPU register write is one cycle behind the instruction that needs it
+   process (all)
+   begin
+      decodeFPUValue1Fwd <= decodeFPUValue1;
+      decodeFPUValue2Fwd <= decodeFPUValue2;
+      if (CONSOLELOADS = '1' and cop1_stage4_writeEnable = '1') then
+         for i in 0 to 1 loop
+            if (cop1_stage4_writeMask(i) = '1' and writebackFPUMatch1 = '1') then decodeFPUValue1Fwd(i*32+31 downto i*32) <= cop1_stage4_data(i*32+31 downto i*32); end if;
+            if (cop1_stage4_writeMask(i) = '1' and writebackFPUMatch2 = '1') then decodeFPUValue2Fwd(i*32+31 downto i*32) <= cop1_stage4_data(i*32+31 downto i*32); end if;
+         end loop;
+      end if;
+   end process;
+   
    ---------------------- Adder ------------------
    value2_muxedSigned <= unsigned(resize(signed(decodeImmData), 64)) when (decodeUseImmidateValue2) else value2;
    calcResult_add     <= value1 + value2_muxedSigned;
@@ -2415,15 +2469,15 @@ begin
          
          when MEMWRITETYPE_COP1L =>         
             EXEMemWriteMask(3 downto 0) <= "1111";
-            EXEMemWriteData(31 downto 0) <= byteswap32(decodeFPUValue2(31 downto 0));
+            EXEMemWriteData(31 downto 0) <= byteswap32(decodeFPUValue2Fwd(31 downto 0));
                   
          when MEMWRITETYPE_COP1H =>         
             EXEMemWriteMask(3 downto 0) <= "1111";
-            EXEMemWriteData(31 downto 0) <= byteswap32(decodeFPUValue2(63 downto 32));
+            EXEMemWriteData(31 downto 0) <= byteswap32(decodeFPUValue2Fwd(63 downto 32));
                
          when MEMWRITETYPE_COP1D =>    
             EXEMemWriteMask <= "11111111";
-            EXEMemWriteData   <= byteswap32(decodeFPUValue2(63 downto 32)) & byteswap32(decodeFPUValue2(31 downto 0));
+            EXEMemWriteData   <= byteswap32(decodeFPUValue2Fwd(63 downto 32)) & byteswap32(decodeFPUValue2Fwd(31 downto 0));
 
       end case;
 
@@ -2472,11 +2526,14 @@ begin
                   if (writebackNew = '1' or (mem_finished_read = '1' and writeback_COP1_ReadEnable = '0')) then
                      stall3 <= '0';
                   end if;
+                  if (CONSOLELOADS = '1' and (mem_finished_read = '1' or datacache_readdone = '1')) then
+                     stall3 <= '0';
+                  end if;
                end if;
                
                if (executeStallFromMEM = '1') then               
-                  if (executeMemReadEnable = '1' and executeCOP1ReadEnable = '0') then
-                     if (executeMemUseCache = '1') then
+                  if (executeMemReadEnable = '1' and (executeCOP1ReadEnable = '0' or CONSOLELOADS = '1')) then
+                     if (executeMemUseCache = '1' and (CONSOLELOADS = '0' or stall4 = '0')) then  -- not an earlier load's data
                         if (datacache_readdone = '1') then
                            stall3 <= '0';
                         end if;
@@ -2725,18 +2782,18 @@ begin
                      
                      if (decodeFPUMULS = '1') then
                         mulsign  <= '0';
-                        mul1 <= 40x"0" & '0' & std_logic_vector(decodeFPUValue1(22 downto 0));
-                        mul2 <= 40x"0" & '0' & std_logic_vector(decodeFPUValue2(22 downto 0));
-                        if (decodeFPUValue1(30 downto 23) > 0) then mul1(23) <= '1'; end if;
-                        if (decodeFPUValue2(30 downto 23) > 0) then mul2(23) <= '1'; end if;
+                        mul1 <= 40x"0" & '0' & std_logic_vector(decodeFPUValue1Fwd(22 downto 0));
+                        mul2 <= 40x"0" & '0' & std_logic_vector(decodeFPUValue2Fwd(22 downto 0));
+                        if (decodeFPUValue1Fwd(30 downto 23) > 0) then mul1(23) <= '1'; end if;
+                        if (decodeFPUValue2Fwd(30 downto 23) > 0) then mul2(23) <= '1'; end if;
                      end if;
                      
                      if (decodeFPUMULD = '1') then
                         mulsign  <= '0';
-                        mul1 <= 11x"0" & '0' & std_logic_vector(decodeFPUValue1(51 downto 0));
-                        mul2 <= 11x"0" & '0' & std_logic_vector(decodeFPUValue2(51 downto 0));
-                        if (decodeFPUValue1(62 downto 52) > 0) then mul1(52) <= '1'; end if;
-                        if (decodeFPUValue2(62 downto 52) > 0) then mul2(52) <= '1'; end if;
+                        mul1 <= 11x"0" & '0' & std_logic_vector(decodeFPUValue1Fwd(51 downto 0));
+                        mul2 <= 11x"0" & '0' & std_logic_vector(decodeFPUValue2Fwd(51 downto 0));
+                        if (decodeFPUValue1Fwd(62 downto 52) > 0) then mul1(52) <= '1'; end if;
+                        if (decodeFPUValue2Fwd(62 downto 52) > 0) then mul2(52) <= '1'; end if;
                      end if;
                      
                      if (decodecalcDIV = '1') then
@@ -2787,6 +2844,11 @@ begin
                         executeStallFromMEM <= '1';
                      end if;
                      
+                     if (CONSOLELOADS = '1' and decodeMemReadEnable = '1' and decLoadUse = '0') then
+                        stall3              <= '0';
+                        executeStallFromMEM <= '0';
+                     end if;
+                     
                      if (FPU_command_ena = '1' and FPU_command_done = '0') then
                         stall3 <= '1';
                      end if;
@@ -2823,6 +2885,10 @@ begin
    cache_commandEnableD <= executeDCacheEnable when (stall = 0) else '0';
 
    icpu_datacache : entity work.cpu_datacache
+   generic map
+   (
+      PIPELOADS         => CONSOLELOADS
+   )
    port map
    (
       clk1x             => clk1x,
@@ -2976,6 +3042,7 @@ begin
    read4_oldData      <= writebackReadLastData        when (stall4 = '1') else executeMemReadLastData;
    read4_cop1_readEna <= writeback_COP1_ReadEnable    when (stall4 = '1') else executeCOP1ReadEnable;
    read4_cop1_target  <= cop1_stage4_target           when (stall4 = '1') else executeCOP1Target;
+   read4_cop1_targetFR <= read4_cop1_target(4 downto 1) & (read4_cop1_target(0) and fpuRegMode);
    read4_useLoadType  <= writebackLoadType            when (stall4 = '1') else executeLoadType;       
    read4_useTarget    <= writebackTarget              when (stall4 = '1') else resultTarget;
    
@@ -2993,6 +3060,7 @@ begin
             writebackStallFromMEM            <= '0';                  
             writebackWriteEnable             <= '0';
             cop1_stage4_writeEnable          <= '0';
+            cop1_stage4_deferred             <= '0';
             COP2Latch                        <= (others => '0');
             
          elsif (ce_93 = '1') then
@@ -3038,8 +3106,13 @@ begin
                   end if;
                   
                   if (executeMemReadEnable = '1' and executeCOP1ReadEnable = '0') then
-                     if (decodeSource1 > 0 and resultTarget = decodeSource1) then writebackForwardValue1 <= '1'; end if;
-                     if (decodeSource2 > 0 and resultTarget = decodeSource2) then writebackForwardValue2 <= '1'; end if;
+                     if (CONSOLELOADS = '1' and stall3 = '0') then  -- the user is still in stage 2
+                        if (decSource1 > 0 and resultTarget = decSource1) then writebackForwardValue1 <= '1'; end if;
+                        if (decSource2 > 0 and resultTarget = decSource2) then writebackForwardValue2 <= '1'; end if;
+                     else
+                        if (decodeSource1 > 0 and resultTarget = decodeSource1) then writebackForwardValue1 <= '1'; end if;
+                        if (decodeSource2 > 0 and resultTarget = decodeSource2) then writebackForwardValue2 <= '1'; end if;
+                     end if;
                   end if;
                   
                   if (executeMemWriteEnable = '1') then
@@ -3138,7 +3211,33 @@ begin
                   writebackWriteEnable <= '1';
                end if;
                
+               -- one FPU register write port: the FPU's goes first
+               if (CONSOLELOADS = '1' and read4_cop1_readEna = '1' and (FPU_command_done = '1' or FPU_TransferEna = '1')) then
+                  stall4                  <= '1';
+                  writebackNew            <= '0';
+                  cop1_stage4_writeEnable <= '0';
+                  cop1_stage4_deferred    <= '1';
+               end if;
+               
             end if; -- mem_finished_read
+            
+            if (cop1_stage4_deferred = '1') then
+               stall4                  <= '0';
+               writebackNew            <= '1';
+               cop1_stage4_writeEnable <= '1';
+               cop1_stage4_deferred    <= '0';
+            end if;
+            
+            -- compared for the next cycle, when cop1_stage4_data is written
+            writebackFPUMatch1 <= '0';
+            writebackFPUMatch2 <= '0';
+            if (stall = 0) then
+               if (read4_cop1_targetFR = decFPUSource1) then writebackFPUMatch1 <= '1'; end if;
+               if (read4_cop1_targetFR = decFPUSource2) then writebackFPUMatch2 <= '1'; end if;
+            else
+               if (read4_cop1_targetFR = decodeFPUSource1) then writebackFPUMatch1 <= '1'; end if;
+               if (read4_cop1_targetFR = decodeFPUSource2) then writebackFPUMatch2 <= '1'; end if;
+            end if;
             
             if ((writeback_UseCache = '0' and mem_finished_read = '1') or datacache_readena = '1' or datacache_readbusy = '1') then
                
@@ -3447,6 +3546,12 @@ begin
    );
    
    icpu_FPU : entity work.cpu_FPU
+   generic map
+   (
+      FASTCVTSD         => CONSOLECVTSD,
+      SLOWMULD          => CONSOLEMULD,
+      FASTADD           => CONSOLEADD
+   )
    port map
    (
       clk93             => clk93,         
@@ -3461,8 +3566,8 @@ begin
                                          
       command_ena       => FPU_command_ena,
       command_code      => opcode1,  
-      command_op1       => decodeFPUValue1,  
-      command_op2       => decodeFPUValue2,   
+      command_op1       => decodeFPUValue1Fwd,  
+      command_op2       => decodeFPUValue2Fwd,   
       command_done      => FPU_command_done,
       
       transfer_ena      => FPU_TransferEna,

@@ -4,6 +4,12 @@ use IEEE.numeric_std.all;
 use STD.textio.all;
 
 entity cpu_FPU is
+   generic
+   (
+      FASTCVTSD         : std_logic := '0';  -- '1': CVT.S.D takes 2 cycles instead of 4
+      SLOWMULD          : std_logic := '0';  -- '1': MUL.D takes 8 cycles instead of 6
+      FASTADD           : std_logic := '0'   -- '1': ADD and SUB take 3 cycles instead of 5
+   );
    port 
    (
       clk93             : in  std_logic;
@@ -273,6 +279,37 @@ architecture arch of cpu_FPU is
    signal toInt_shift         : integer range -2047 to 2047 := 0;
    signal toInt_Result        : unsigned(63 downto 0);
 
+   -- FASTCVTSD: rounding starts in the operands' cycle
+   signal CDSF_start          : std_logic;
+   signal CDSF_exp            : integer range -2047 to 2047;
+   signal CDSF_mant           : unsigned(56 downto 0);
+   signal MUL_wait            : std_logic_vector(1 downto 0) := "00";
+   
+   -- FASTADD: 0 or 1 leading zeros need rounding and no shifter, 2 or more need the shifter and are exact
+   signal ADDF_store          : std_logic;
+   signal ADDF_carry          : std_logic;
+   signal ADDF_top            : std_logic;
+   signal ADDF_far            : std_logic;
+   signal ADDF_underflow      : std_logic;
+   signal ADDF_mant           : unsigned(56 downto 0);
+   signal ADDF_near           : unsigned(56 downto 0);
+   signal ADDF_exp            : unsigned(10 downto 0);
+   signal ADDF_expNear        : unsigned(10 downto 0);
+   
+   -- what the write back uses, from either path
+   signal store_round         : std_logic;
+   signal store_sign          : std_logic;
+   signal store_lostbits      : std_logic;
+   signal store_mant          : unsigned(63 downto 0);
+   signal store_in_exp        : unsigned(10 downto 0);
+   signal store_underflow     : std_logic;
+   signal store_exp32         : unsigned(7 downto 0);
+   signal store_exp64         : unsigned(10 downto 0);
+   signal store_mant32        : unsigned(22 downto 0);
+   signal store_mant64        : unsigned(51 downto 0);
+   signal store_overwriteO    : std_logic;
+   signal store_overwriteU    : std_logic;
+   
    -- synthesis translate_off
    signal debug_calc_count : integer := 0;
    -- synthesis translate_on
@@ -560,11 +597,11 @@ begin
          end if;    
       end if;
          
-      if (toInt_store = '1' or round_store = '1') then
+      if (toInt_store = '1' or store_round = '1') then
       
          command_done <= '1';
       
-         if (flag_underflow = '1' and (csr_flushSubnormals = '0' or csr_ena_underflow = '1' or csr_ena_inexact = '1')) then
+         if (store_underflow = '1' and (csr_flushSubnormals = '0' or csr_ena_underflow = '1' or csr_ena_inexact = '1')) then
             exceptionFPU <= '1';
          end if;
          
@@ -709,7 +746,7 @@ begin
                      
                      when OP_CVT_S    => 
                         if (bit64 = '1') then
-                           CDS_start <= '1';
+                           CDS_start <= not CDSF_start;
                            bit64Out  <= '0';
                         else
                            csr_cause_unimplemented <= '1';
@@ -922,53 +959,53 @@ begin
          end if;
          
          -- writeback after rounding
-         if (round_store = '1') then
+         if (store_round = '1') then
             FPUWriteEnable <= '1';
             
             -- result data
             if (bit64Out = '1') then
-               FPUWriteData <= signOut & round_out64_exp & round_out64_mant;
+               FPUWriteData <= store_sign & store_exp64 & store_mant64;
             else
-               FPUWriteData <= 32x"0" & signOut & round_out32_exp & round_out32_mant;
+               FPUWriteData <= 32x"0" & store_sign & store_exp32 & store_mant32;
             end if;
             
             if (round_overflow = '1' or flag_overflow = '1') then
-               if (overflow_overwrite = '1' ) then
+               if (store_overwriteO = '1' ) then
                   if (bit64Out = '1') then
-                     FPUWriteData <= signOut & 11x"7FE" & x"FFFFFFFFFFFFF";
+                     FPUWriteData <= store_sign & 11x"7FE" & x"FFFFFFFFFFFFF";
                   else
-                     FPUWriteData <= 32x"0" & signOut & x"FE" & 23x"7FFFFF";
+                     FPUWriteData <= 32x"0" & store_sign & x"FE" & 23x"7FFFFF";
                   end if;
                else
                   if (bit64Out = '1') then
-                     FPUWriteData <= signOut & 11x"7FF" & 52x"0";
+                     FPUWriteData <= store_sign & 11x"7FF" & 52x"0";
                   else
-                     FPUWriteData <= 32x"0" & signOut & x"FF" & 23x"0";
+                     FPUWriteData <= 32x"0" & store_sign & x"FF" & 23x"0";
                   end if;
                end if;
             end if;            
             
-            if (flag_underflow = '1') then
-               if (underflow_overwrite = '1') then
+            if (store_underflow = '1') then
+               if (store_overwriteU = '1') then
                   if (bit64Out = '1') then
-                     FPUWriteData <= signOut & 11x"001" & 52x"0";
+                     FPUWriteData <= store_sign & 11x"001" & 52x"0";
                   else
-                     FPUWriteData <= 32x"0" & signOut & x"01" & 23x"0";
+                     FPUWriteData <= 32x"0" & store_sign & x"01" & 23x"0";
                   end if;
                else
                   if (bit64Out = '1') then
-                     FPUWriteData <= signOut & 11x"000" & 52x"0";
+                     FPUWriteData <= store_sign & 11x"000" & 52x"0";
                   else
-                     FPUWriteData <= 32x"0" & signOut & x"00" & 23x"0";
+                     FPUWriteData <= 32x"0" & store_sign & x"00" & 23x"0";
                   end if;
                end if;
             end if;
 
          end if;
             
-         if (toInt_store = '1' or round_store = '1') then
+         if (toInt_store = '1' or store_round = '1') then
             -- update flags
-            if (flag_underflow = '1' and (csr_flushSubnormals = '0' or csr_ena_underflow = '1' or csr_ena_inexact = '1')) then
+            if (store_underflow = '1' and (csr_flushSubnormals = '0' or csr_ena_underflow = '1' or csr_ena_inexact = '1')) then
             
                csr_cause_unimplemented    <= '1';
                FPUWriteEnable             <= '0';
@@ -984,7 +1021,7 @@ begin
                   end if;
                end if;
                
-               if (flag_underflow = '1') then
+               if (store_underflow = '1') then
                   csr_cause_underflow <= '1';
                   if (csr_ena_underflow = '1') then
                      FPUWriteEnable    <= '0';
@@ -1045,52 +1082,78 @@ begin
          else
             shifter_output <= (7x"0" & shifter_input) sll shifter_amount;
          end if;
+         
+         if (CDSF_start = '1') then
+            shifter_output   <= 33x"0" & CDSF_mant(56 downto 26);
+            shifter_lostbits <= '0';
+            if (CDSF_mant(25 downto 0) > 0) then shifter_lostbits <= '1'; end if;
+         end if;
 
       end if;
    end process;
    
-   -- rounding
-   sticky <= shifter_lostbits or shifter_output(0);
+   store_round    <= round_store or ADDF_store;
+   store_sign     <= '0' when (ADDF_store = '1' and ADD_result = 0) else signOut;
+   store_mant     <= 7x"0" & ADDF_mant when (ADDF_store = '1') else shifter_output;
+   store_lostbits <= ((ADDF_carry and ADD_result(0)) or ADDF_underflow) when (ADDF_store = '1') else shifter_lostbits;
+   store_in_exp   <= ADDF_exp when (ADDF_store = '1') else round_in_exp;
+   store_underflow <= flag_underflow or (ADDF_store and ADDF_underflow);
    
-   roundUp <= '1' when (roundmode_save = "00" and shifter_output(2) = '1' and (shifter_output(1) = '1' or sticky = '1' or shifter_output(3) = '1')) else -- TONEAREST
-              '0' when (roundmode_save = "01" and shifter_output(2) = '1' and (shifter_output(1) = '1' or sticky = '1' or shifter_output(3) = '1')) else -- TOWARDZERO
-              '1' when (roundmode_save = "10" and signOut = '0' and (shifter_output(2) = '1' or shifter_output(1) = '1' or sticky = '1')) else -- UPWARD
-              '1' when (roundmode_save = "11" and signOut = '1' and (shifter_output(2) = '1' or shifter_output(1) = '1' or sticky = '1')) else -- DOWNWARD
+   store_exp32    <= ADDF_expNear(7 downto 0) when (ADDF_store = '1' and ADDF_far = '0') else round_out32_exp;
+   store_exp64    <= ADDF_expNear             when (ADDF_store = '1' and ADDF_far = '0') else round_out64_exp;
+   store_mant32   <= ADDF_near(25 downto 3)   when (ADDF_store = '1' and ADDF_far = '0') else round_out32_mant;
+   store_mant64   <= ADDF_near(54 downto 3)   when (ADDF_store = '1' and ADDF_far = '0') else round_out64_mant;
+   
+   -- the registered ones are a cycle behind signOut
+   store_overwriteO <= overflow_overwrite when (FASTADD = '0' and FASTCVTSD = '0') else
+                       '1' when (roundmode_save = 1 or (roundmode_save = 2 and store_sign = '1') or (roundmode_save = 3 and store_sign = '0')) else
+                       '0';
+   store_overwriteU <= underflow_overwrite when (FASTADD = '0' and FASTCVTSD = '0') else
+                       '1' when ((roundmode_save = 2 and store_sign = '0') or (roundmode_save = 3 and store_sign = '1')) else
+                       '0';
+   
+   -- rounding
+   sticky <= store_lostbits or store_mant(0);
+   
+   roundUp <= '1' when (roundmode_save = "00" and store_mant(2) = '1' and (store_mant(1) = '1' or sticky = '1' or store_mant(3) = '1')) else -- TONEAREST
+              '0' when (roundmode_save = "01" and store_mant(2) = '1' and (store_mant(1) = '1' or sticky = '1' or store_mant(3) = '1')) else -- TOWARDZERO
+              '1' when (roundmode_save = "10" and store_sign = '0' and (store_mant(2) = '1' or store_mant(1) = '1' or sticky = '1')) else -- UPWARD
+              '1' when (roundmode_save = "11" and store_sign = '1' and (store_mant(2) = '1' or store_mant(1) = '1' or sticky = '1')) else -- DOWNWARD
               '0';
    
-   round_Mant <= (shifter_output + 8) when (roundUp = '1') else shifter_output;
+   round_Mant <= (store_mant + 8) when (roundUp = '1') else store_mant;
    
    process (all)
    begin
       
-      round_inexact  <= shifter_lostbits;
+      round_inexact  <= store_lostbits;
       round_overflow <= '0';
 
       -- 32bit part
       if (round_Mant(27) = '1') then
-         if (round_in_exp(7 downto 0) = x"FF") then
+         if (store_in_exp(7 downto 0) = x"FF") then
             round_out32_exp <= x"FF";
          else
-            round_out32_exp <= round_in_exp(7 downto 0) + 1;
+            round_out32_exp <= store_in_exp(7 downto 0) + 1;
          end if;
          round_out32_mant <=  round_Mant(26 downto 4);
       else
-         round_out32_exp  <= round_in_exp(7 downto 0);
+         round_out32_exp  <= store_in_exp(7 downto 0);
          round_out32_mant <=  round_Mant(25 downto 3);
          
       end if;
       
       -- 64bit part
       if (round_Mant(56) = '1') then
-         if (round_in_exp = 11x"7FF") then
+         if (store_in_exp = 11x"7FF") then
             round_out64_exp <= 11x"7FF";
          else
-            round_out64_exp <= round_in_exp + 1;
+            round_out64_exp <= store_in_exp + 1;
          end if;
          round_out64_mant <=  round_Mant(55 downto 4);
          if (bit64Out = '1' and round_Mant(3 downto 0) > 0) then round_inexact <= '1'; end if;
       else
-         round_out64_exp  <= round_in_exp;
+         round_out64_exp  <= store_in_exp;
          round_out64_mant <=  round_Mant(54 downto 3);
          if (round_Mant(2 downto 0) > 0) then round_inexact <= '1'; end if;
       end if;
@@ -1106,7 +1169,7 @@ begin
          round_inexact  <= '1'; 
       end if;
       
-      if (round_store = '0') then
+      if (store_round = '0') then
          round_inexact  <= '0';
          round_overflow <= '0';
       end if;
@@ -1159,6 +1222,30 @@ begin
       end if;
       
    end process;
+   
+   -- FASTADD, second cycle after the operands
+   ADDF_store     <= ADD_stage1 when (FASTADD = '1') else '0';
+   ADDF_carry     <= ADD_result(56) when (bit64Out = '1') else ADD_result(27);
+   ADDF_top       <= ADD_result(55) when (bit64Out = '1') else ADD_result(26);
+   ADDF_far       <= '1' when (ADDF_carry = '1' or ADDF_top = '1') else
+                     ADD_result(54) when (bit64Out = '1') else
+                     ADD_result(25);
+   ADDF_mant      <= (others => '0')                       when (ADDF_far = '0') else
+                     '0' & ADD_result(56 downto 1)         when (ADDF_carry = '1') else
+                     ADD_result                            when (ADDF_top = '1') else
+                     ADD_result(55 downto 0) & '0';
+   ADDF_exp       <= (others => '0')                       when (ADDF_far = '0') else
+                     ADD_exp + 1                           when (ADDF_carry = '1' and ADD_exp /= 16#7FF# and (bit64Out = '1' or ADD_exp < 16#FF#)) else
+                     ADD_exp                               when (ADDF_carry = '1' or ADDF_top = '1') else
+                     ADD_exp - 1;
+   ADDF_near      <= ADD_result sll ADD_leadingZeros;
+   ADDF_expNear   <= (others => '0') when (ADD_result = 0) else ADD_exp - ADD_leadingZeros;
+   ADDF_underflow <= '1' when (ADD_result /= 0 and ADD_leadingZeros >= ADD_exp) else '0';
+   
+   -- FASTCVTSD, the operands' cycle
+   CDSF_start     <= '1' when (FASTCVTSD = '1' and command_ena = '1' and OPgroup = 17 and OP = OP_CVT_S and dnA = '0' and nanA = '0' and infA = '0') else '0';
+   CDSF_exp       <= to_integer(expA) + 127 - 1023;
+   CDSF_mant      <= 6x"1" & mantA(51 downto 1) when (CDSF_exp = 0) else 5x"1" & mantA;
    
    -- DIV
    process (clk93)
@@ -1254,7 +1341,7 @@ begin
          --------------- ADD/SUB ---------
          ---------------------------------
          ADD_stage1 <= (ADD_start or SUB_start) and (not exception_inputInvalid) and (not outputInvalid_1);
-         ADD_stage2 <= ADD_stage1;
+         ADD_stage2 <= ADD_stage1 and not FASTADD;
          
          -- stage 0
          if (expA > expB) then
@@ -1356,7 +1443,8 @@ begin
          --------------- MUL  ------------
          ---------------------------------
          MUL_stage1 <= MUL_start and (not exception_inputInvalid) and (not outputInvalid_1);
-         MUL_stage2 <= MUL_stage1;
+         MUL_wait   <= MUL_wait(0) & (MUL_stage1 and bit64Out and SLOWMULD);
+         MUL_stage2 <= (MUL_stage1 and not (bit64Out and SLOWMULD)) or MUL_wait(1);
          MUL_stage3 <= MUL_stage2;
          
          -- stage 0
@@ -1606,6 +1694,25 @@ begin
          -- stage 2
          if (CDS_stage1 = '1') then
             round_store <= '1';
+         end if;
+         
+         -- FASTCVTSD
+         if (CDSF_start = '1') then
+            round_store              <= '1';
+            signOut                  <= signA;
+            round_in_exp(7 downto 0) <= to_unsigned(CDSF_exp mod 256, 8);
+            if (CDSF_exp <= 0) then
+               round_in_exp(7 downto 0) <= (others => '0');
+               flag_underflow           <= '1';
+               if (CDSF_exp < 0) then
+                  flag_underflow <= not zeroA;
+                  flag_inexact   <= not zeroA;
+               end if;
+            elsif (CDSF_exp >= 255) then
+               round_in_exp(7 downto 0) <= (others => '1');
+               flag_inexact             <= '1';
+               flag_overflow            <= '1';
+            end if;
          end if;
       
          ---------------------------------
