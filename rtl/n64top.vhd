@@ -18,7 +18,8 @@ entity n64top is
       DE25_CONSOLELOADS       : std_logic := '0';  -- cpu's generics of these names
       DE25_CONSOLECVTSD       : std_logic := '0';
       DE25_CONSOLEMULD        : std_logic := '0';
-      DE25_CONSOLEADD         : std_logic := '0'
+      DE25_CONSOLEADD         : std_logic := '0';
+      DE25_CONSOLERDP         : std_logic := '0'   -- RDP's CONSOLESPEED
    ); 
    port  
    (  
@@ -63,6 +64,7 @@ entity n64top is
       DDR3SLOW                : in  std_logic_vector(3 downto 0);
       DISABLEFILTER           : in  std_logic;       
       DISABLEDITHER           : in  std_logic;       
+      CONSOLERDP              : in  std_logic := '0';
       DISABLELOD              : in  std_logic;       
       
       write9                  : in  std_logic;
@@ -840,6 +842,10 @@ begin
    rdram_dataWrite(DDR3MUX_RSP) <= (others => '0');
    
    iRDP : entity work.RDP
+   generic map
+   (
+      CONSOLESPEED         => DE25_CONSOLERDP
+   )
    port map
    (
       clk1x                => clk1x,        
@@ -859,6 +865,9 @@ begin
       DISABLEFILTER        => DISABLEFILTER,
       DISABLEDITHER        => DISABLEDITHER,
       DISABLELOD           => DISABLELOD,
+      CONSOLERDP           => CONSOLERDP,
+      vi_line              => rdram_request(DDR3MUX_VI),
+      vi_bank              => rdram_address(DDR3MUX_VI)(22 downto 20),
       write9               => write9,
       read9                => read9,
       wait9                => wait9,

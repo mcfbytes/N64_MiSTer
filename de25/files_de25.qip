@@ -86,6 +86,7 @@ set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_PerspCorr.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_LOD.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_pipeline.vhd ] -library work
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP_pace.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/RDP.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/DDR3Mux.vhd ] -library work
 set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) ../rtl/SDRamMux.vhd ] -library work

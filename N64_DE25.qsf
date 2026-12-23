@@ -63,6 +63,8 @@ set_global_assignment -name VERILOG_MACRO "N64_DE25_CONSOLEWAITS=1"
 # a console's cycles for cached loads, CVT.S.D and MUL.D (rtl/cpu.vhd, rtl/cpu_FPU.vhd)
 set_global_assignment -name VERILOG_MACRO "N64_DE25_CONSOLECPU=1"
 set_global_assignment -name VERILOG_MACRO "N64_DE25_CONSOLEADD=1"
+# The menu option that holds the RDP to a console's drawing time (rtl/RDP_pace.vhd)
+set_global_assignment -name VERILOG_MACRO "N64_DE25_CONSOLERDP=1"
 # Not on this board: MISTER_DUAL_SDRAM.
 # MPAL's PLL (de25/rtl/pll2.sv), with its location assignment below
 set_global_assignment -name VERILOG_MACRO "N64_DE25_MPAL=1"

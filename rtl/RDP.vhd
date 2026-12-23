@@ -8,6 +8,10 @@ use work.pFunctions.all;
 use work.pRDP.all;
 
 entity RDP is
+   generic
+   (
+      CONSOLESPEED         : std_logic := '0'  -- RDP_pace, switched by CONSOLERDP
+   );
    port 
    (
       clk1x                : in  std_logic;
@@ -33,6 +37,10 @@ entity RDP is
       writeZ               : in  std_logic;
       readZ                : in  std_logic;
             
+      CONSOLERDP           : in  std_logic := '0';
+      vi_line              : in  std_logic := '0';
+      vi_bank              : in  unsigned(2 downto 0) := (others => '0');
+      
       irq_out              : out std_logic := '0';
             
       bus_addr             : in  unsigned(19 downto 0); 
@@ -349,6 +357,8 @@ architecture arch of RDP is
    signal pixel9Zfilled             : std_logic := '0';
 
    signal writePixelsDone           : std_logic;
+   signal pace_stall                : std_logic := '0';
+   signal pace_busy                 : std_logic := '0';
 
    -- savestates
    type t_ssarray is array(0 to 1) of unsigned(63 downto 0);
@@ -952,7 +962,7 @@ begin
       
       error_drawMode          => error_drawMode,
 
-      stall_raster            => stall_raster,
+      stall_raster            => (stall_raster or pace_stall),
                               
       settings_poly           => settings_poly,      
       settings_scissor        => settings_scissor,   
@@ -1603,11 +1613,34 @@ begin
       end if;
    end process;
    
-   writePixelsDone <= '1' when (fifoout_empty = '1' and fifooutZ_empty = '1' and rdp9fifo_empty = '1' and rdp9fifoZ_empty = '1' and
+   writePixelsDone <= '1' when (pace_busy = '0' and fifoout_empty = '1' and fifooutZ_empty = '1' and rdp9fifo_empty = '1' and rdp9fifoZ_empty = '1' and
                                 pixel64filled = '0' and pixel64Zfilled = '0' and pixel9filled   = '0' and pixel9Zfilled   = '0' and
                                 fifoOut_Wr    = '0' and fifoOutZ_Wr    = '0' and rdp9fifo_Wr    = '0' and rdp9fifoZ_Wr    = '0') else '0';
                                 
    
+   gPace: if CONSOLESPEED = '1' generate
+      signal pixelIn : std_logic;
+   begin
+      pixelIn <= pipeIn_trigger and pipeIn_valid;
+      
+      iRDP_pace : entity work.RDP_pace
+      port map
+      (
+         clk1x      => clk1x,
+         reset      => reset,
+         enable     => CONSOLERDP,
+         otherModes => settings_otherModes,
+         fbBank     => pipeIn_Addr(22 downto 20),
+         zBank      => pipeIn_AddrZ(22 downto 20),
+         viLine     => vi_line,
+         viBank     => vi_bank,
+         pixel      => pixelIn,
+         pixelWrite => writePixel,
+         stall      => pace_stall,
+         busy       => pace_busy
+      );
+   end generate;
+
 --##############################################################
 --############################### savestates
 --##############################################################
