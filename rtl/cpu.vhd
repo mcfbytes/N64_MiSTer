@@ -550,6 +550,7 @@ architecture arch of cpu is
    signal exceptionPC                  : unsigned(63 downto 0) := (others => '0');
    signal COP0ReadValue                : unsigned(63 downto 0) := (others => '0');
    
+   signal COP0_usable                  : std_logic;
    signal COP1_enable                  : std_logic;
    signal COP2_enable                  : std_logic;
    signal fpuRegMode                   : std_logic;
@@ -1783,6 +1784,19 @@ begin
                                  
                            end case;
                         end if;
+                        if (COP0_usable = '0') then
+                           decodeTLBR              <= '0';
+                           decodeTLBWI             <= '0';
+                           decodeTLBWR             <= '0';
+                           decodeTLBP              <= '0';
+                           decodeBranchType        <= BRANCH_OFF;
+                           decodeERET              <= '0';
+                           decodeCOP0ReadEnable    <= '0';
+                           decodeCOP0WriteEnable   <= '0';
+                           decodeExcType           <= EXCTYPE_DECODE;
+                           decodeExcCode           <= x"B";
+                           decodeExcCOP            <= "00";
+                        end if;
 
                      when 16#11# => -- COP1
                         decodeResultMux         <= RESULTMUX_FPU;
@@ -1969,6 +1983,14 @@ begin
                            when 16#00# | 16#01# | 16#05# | 16#08# | 16#09# | 16#0D# | 16#10# | 16#11# | 16#15# | 16#19# => null;
                            when others => error_instr <= '1';
                         end case;
+                        
+                        if (COP0_usable = '0') then
+                           decodeCacheEnable       <= '0';
+                           decodeCacheTLBTranslate <= '0';
+                           decodeExcType           <= EXCTYPE_DECODE;
+                           decodeExcCode           <= x"B";
+                           decodeExcCOP            <= "00";
+                        end if;
 
                      when 16#30# => -- LL
                         decodeMemReadEnable     <= '1';
@@ -3467,6 +3489,7 @@ begin
       exception               => exception,   
       exceptionStage1         => exceptionStage1,   
             
+      COP0_usable             => COP0_usable,
       COP1_enable             => COP1_enable,
       COP2_enable             => COP2_enable,
       fpuRegMode              => fpuRegMode,

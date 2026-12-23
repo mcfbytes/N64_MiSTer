@@ -204,7 +204,7 @@ parameter CONF_STR = {
 `ifdef MISTER_DE25
 `ifdef N64_DE25_MEMTEST
 `ifdef N64_DE25_CONSOLESI
-   "-,Test F: console controllers;",
+   "-,Test G: user mode;",
    "O[108],Drawing Speed,Core,Console;",
 `elsif N64_DE25_CONSOLERDP
    "-,Test E: console drawing speed;",
