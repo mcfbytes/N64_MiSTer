@@ -204,11 +204,11 @@ parameter CONF_STR = {
 `ifdef MISTER_DE25
 `ifdef N64_DE25_MEMTEST
 `ifdef N64_DE25_CONSOLESI
-   "-,Test G: user mode;",
-   "O[108],Drawing Speed,Core,Console;",
+   "-,Test H: console speed on;",
+   "O[108],Drawing Speed,Console,Fast;",
 `elsif N64_DE25_CONSOLERDP
    "-,Test E: console drawing speed;",
-   "O[108],Drawing Speed,Core,Console;",
+   "O[108],Drawing Speed,Console,Fast;",
 `elsif N64_DE25_CONSOLEADD
    "-,Test D: console CPU and ADD;",
 `elsif N64_DE25_CONSOLECPU
@@ -836,7 +836,7 @@ n64top
 `ifdef MISTER_DE25
    .pll_unlocked(pll_unlocked),
    .dbg_ext(n64_dbg_ext),
-   .CONSOLERDP(status[108]),
+   .CONSOLERDP(~status[108]),
 `endif
    .clk1x(clk_1x),          
    .clk93(clk_93),          
