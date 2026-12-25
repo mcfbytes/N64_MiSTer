@@ -162,7 +162,7 @@ PYEOF
 
 SRC="$O/de25_stubs_n64.sv tb/de25/lp4b_emif_stub.sv tb/de25/hps_subsys_bfm.sv tb/de25/audio_out_stub.sv de25/de25_top.sv
  sys/de25/sys_top_de25.sv sys/de25/de25_rst_sync.sv sys/de25/de25_fb_regs.sv sys/de25/hps_lw_bridge_a5.sv
- sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/de25/de25_pll_guard.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv
+ sys/de25/axi4_answer_all.sv sys/de25/lw_gp.sv sys/de25/de25_save_dirty.sv sys/de25/de25_osd_status.sv sys/de25/de25_pll_guard.sv sys/lw_cdc.sv sys/lw_sys_window.sv sys/lw_pad.sv sys/lw_evt.sv
  sys/lw_sector.sv sys/lw_lane.sv sys/lw_osd.sv sys/lw_blk_mux.sv sys/hps_io.sv
  sys/de25/de25_f2h_ocram.sv sys/hps_ocram_master.sv sys/ocram_axi.sv sys/ocram_arb.sv sys/ocram_evt_wr.sv
  sys/hps_ocram_rx.sv sys/ocram_xing.sv sys/ocram_ring_rd.sv sys/ocram_bind.sv sys/ocram_mnt_wr.sv sys/ocram_osd_wr.sv
