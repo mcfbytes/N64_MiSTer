@@ -183,22 +183,16 @@ n64top ddr3_*  ->  de25_ddram_split  ->  A: n64_ddr_apost -> DDRAM_*   (HPS LPDD
 - Instance: ports as PSX.sv:1114-1135, on `clk_2x`, with `assign DDRAM2_CLK = clk_2x;`. All of it under
   `` `ifdef MISTER_DE25 `` / `` `ifdef MISTER_DE25_DDRAM2 ``; without the second macro the core's port goes to
   `DDRAM_*` as on the DE10, which is the fallback build.
-- **The split is never reset: `.rst(1'b0)`.** PSX resets its split from the shell's `RESET` through 2 flops
-  (PSX.sv:1118-1119, 1122). That is wrong for N64:
-  - Under `rst` the split still passes reads (`a_rd = m_rd & ~side & ~hold`,
-    FW:sys/de25/de25_ddram_split.sv:72) but holds `owed` at 0 (`:78-79`). `m_dout_ready = din_v & (|owed)`
-    (`:66`) then hides every returned word.
-  - DDR3Mux has no reset. It leaves `WAITREAD` only on `ddr3_DOUT_READY` (`rtl/DDR3Mux.vhd:382-406`); its
-    timeout only sets `error` (`rtl/DDR3Mux.vhd:384-386`). A read in flight when `RESET` rises, or issued under
-    it, would hang the whole memory system until the next core load.
-  - Both cases are real: a ROM copy can start under `RESET`, and a host reset during play lands on a pending
-    read (§2.6).
-  - So the split's counters must stay in step with a master that is never reset. They rest on their declaration
-    initial values, all 0 (FW:sys/de25/de25_ddram_split.sv:52-55), as DDR3Mux's state does
-    (`rtl/DDR3Mux.vhd:130`). `ddr_axi4` delivers every owed word across a reset request
-    (FW:sys/de25/ddr_axi4.sv:53-56). T11 checks the four registers in `<rev>.powerup.txt`.
-  - Not covered, as on the DE10: a reset of the port's own clock domain (`rst_ram`, `rst_dd2`) with a read in
-    flight. INFERRED: that happens only at a warm reboot, after which the core is loaded again.
+- **The split's `rst` is the shell's `RESET` through 2 flops** (framework 206dc07). Never the core's reset: the ports do
+  not see that one.
+  - Under `rst` the split counts and passes every owed word. It clears its count only after 4096 clocks of `rst` with
+    nothing moving, which is a warm reboot that lost the words. The split before 206dc07 dropped its count at once, so
+    this core tied `rst` to 0.
+  - DDR3Mux has no reset. It leaves `WAITREAD` only on `ddr3_DOUT_READY`; its timeout only sets `error`
+    (`rtl/DDR3Mux.vhd`). So no word may be hidden from it: a ROM copy can start under `RESET`, and a host reset during
+    play lands on a pending read (§2.6). `tb/de25/n64_split.sh` cases 2 to 4 show both.
+  - Not covered, as on the DE10: a warm reboot inside a read, with the words lost. The split is clear after it (case 7),
+    but DDR3Mux still waits, so the core must be loaded again.
 - **The split's hold rule never fires here.** It delays a read for the other port only while words are owed
   (FW:sys/de25/de25_ddram_split.sv:60-61), and DDR3Mux never has two reads outstanding. INFERRED cost: one 2:1
   mux on `DOUT` and `DOUT_READY`.
@@ -212,7 +206,7 @@ n64top ddr3_*  ->  de25_ddram_split  ->  A: n64_ddr_apost -> DDRAM_*   (HPS LPDD
   - It takes `BURSTCNT` 1 writes only. Every FIFO write is one (`rtl/DDR3Mux.vhd:289, 348, 362, 376, 442`); the
     savestate and 64DD clients ask for one word (`rtl/savestates.vhd:170`, `rtl/PI_DD.vhd:316`). T11b's bench
     asserts it for every client.
-  - No reset, for the split's reason.
+  - No reset: DDR3Mux has none and waits for every word it is owed.
   - A write still in the buffer when the host raises its reset request is dropped by the port (§2.6). The
     window is the buffer's drain time, microseconds. INFERRED harmless: the DE10's port ignores a command
     taken under the request in the same way (FW:sys/de25/ddr_axi4.sv:62-63).
@@ -388,7 +382,7 @@ programmable latency L. It reports:
       not by `RESET`. Port B holds `DDRAM2_BUSY` (FW:docs/DE25.md:416-418).
     - `rtl/savestates.vhd:238-250` tests `romcopy_latched` before `reset_in`. A cart download that ends now
       starts the ROM copy at once, reading the fastload area on port A (`rtl/savestates.vhd:242, 289`).
-    - With the split not reset (§2.3) those reads complete. Revision 1 reset the split from `RESET` and would
+    - The split passes them under `RESET` (§2.3). Revision 1 had a split that did not, and would
       have hung here.
     - The PIF ROM writer has no reset term (`N64.sv:533-552`), and the SDRAM controller is initialised by
       `~pll_locked` only (`N64.sv:671`).
@@ -402,7 +396,7 @@ programmable latency L. It reports:
       (FW:sys/de25/ddr_axi4.sv:62-63). So the rule for the host is the DE10's: release the reset request
       before the frame that ends a cart download (H5).
 - **A host reset during play** almost always lands on a pending VI or CPU read. The owed words still arrive
-  (above), the split counts them because it is not reset, and DDR3Mux leaves `WAITREAD`. T11's bench has this
+  (above), the split counts them under `RESET` too, and DDR3Mux leaves `WAITREAD`. T11's bench has this
   case.
 - **Undefined RDRAM content** is also the DE10's condition after a core load. No clear is added.
 - **Warm reboot.** `de25_lp4b` drains before resetting (FW:docs/DE25.md:434-435). Nothing for the core to do.
@@ -1136,17 +1130,18 @@ Wave 5:                   T20[Q]   T21* (per G0 and T16)   T19[Q][B]   T22[Q][B]
 - Depends: T02.
 
 **T11. DDRAM2 split.** Tier O.
-- Do: §2.3 in `N64.sv`, with `.rst(1'b0)`. A bench with the real `DDR3Mux`, the split and two memory models
+- Do: §2.3 in `N64.sv`. A bench with the real `DDR3Mux`, the split and two memory models
   that follow `ddr_axi4`'s reset-request contract (FW:sys/de25/ddr_axi4.sv:53-64). Cases:
   1. all 9 clients' patterns, compared word for word with one memory and no split;
   2. `RESET` held, reset request released, port A answering, port B busy: a PIF upload and a cart download
      end; the ROM copy completes (§2.6);
   3. a `RESET` pulse with the reset request in the middle of a VI read burst: the burst completes, the mux
      returns to `IDLE`, and later reads return data;
-  4. the same pulse during a write and during a 255-word read that continues in `READAGAIN`.
+  4. the same pulse during a write and during a 255-word read that continues in `READAGAIN`;
+  7. a warm reboot in a read, the words lost: the split's count is 0 after it.
 - Files: `N64.sv`, `tb/de25/n64_split.sh`, `n64_split_tb.vhd`/`.sv`.
-- Accept: every case finishes without a hang (the mux back in `IDLE` within a stated bound); case 2 and 3
-  fail when the bench ties the split's `rst` to `RESET`, which shows the bench sees the fault.
+- Accept: every case finishes without a hang (the mux back in `IDLE` within a stated bound); cases 2
+  and 3 fail with a split that drops its count as `RESET` rises, and case 7 (a warm reboot) with `rst` tied to 0.
 - Depends: T10. Not G0: the decision row is recorded in `de25/bench/g0-decision.md` by G0b.
 
 **T11b. Port-A posted-write buffer.** Tier O.

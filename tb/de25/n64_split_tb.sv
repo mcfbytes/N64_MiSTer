@@ -13,9 +13,11 @@
 //   4  the same pulse while a write to A is held (A stalled), then during a 0x150-word VI read (255 + 81, READAGAIN)
 //   5  (T11b) A stalled for 30 us with A reads off: B's command count against the 30 us before
 //   6  (T11b) A stalled until the posted-write buffer is full and 2000 clk2x more: nothing lost
+//   7  a warm reboot in a VI read: the ports lose the words they owe, RESET for 5000 clk2x; the split's count must be 0
+//      after it. DDR3Mux has no reset and stays in WAITREAD, as before: the core must be loaded again (de25/SPEC.md 2.3)
 // Every case checks on A: each write the split puts there is one word, and a read reaches A's model only after every
-// earlier A write has. Macros: SPLIT_RST_RESET ties the split's rst to RESET through 2 flops (PSX's form; the bench
-// must then fail); N64_TB_APOST puts de25/rtl/n64_ddr_apost.sv on A (T11b); N64_TB_REF_STRAIGHT makes case 1's
+// earlier A write has. Macros: SPLIT_RST_RESET ties the split's rst to RESET through 2 flops (N64.sv's form; without it 0,
+// and case 7 must fail); N64_TB_APOST puts de25/rtl/n64_ddr_apost.sv on A (T11b); N64_TB_REF_STRAIGHT makes case 1's
 // reference the split without it.
 // The verdict is the last line: PASS or FAIL (a hang is a FAIL with the client and cycle).
 `timescale 1ns/1ps
@@ -35,7 +37,8 @@ module n64tb_mem #(parameter [28:0] LO = 29'h0, parameter [28:0] HI = 29'h1FFF_F
 	input  wire  [7:0] be,
 	input  wire        we,
 	input  wire        hold,
-	input  wire        reset_req
+	input  wire        reset_req,
+	input  wire        lose          // a warm reboot: the port forgets the words it owes
 );
 	localparam NP = 32, PW = 14;
 	reg [14:0] ptag [0:NP-1];
@@ -119,6 +122,7 @@ module n64tb_mem #(parameter [28:0] LO = 29'h0, parameter [28:0] HI = 29'h1FFF_F
 			dout <= qd[qh % 8192]; dout_zero <= qz[qh % 8192]; dout_ready <= 1; qh = qh + 1;
 		end
 		rbusy <= rnd(100) < busy_pct;
+		if (lose) begin qh = qtl; dout_ready <= 0; rbusy <= 1; end
 	end
 endmodule
 
@@ -130,7 +134,8 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1, parameter TR = 0)
 	input wire RESET,
 	input wire reset_req,
 	input wire a_hold,
-	input wire b_hold
+	input wire b_hold,
+	input wire lose
 );
 	localparam [28:0] A_LO = 29'h0618_0000, A_HI = 29'h0800_0000;
 	localparam NC = 9;
@@ -233,10 +238,10 @@ module n64tb_side #(parameter KIND = 1, parameter SEED = 1, parameter TR = 0)
 	wire [63:0] pa_dout, pa_din;
 	n64tb_mem #(.LO(MA_LO), .HI(MA_HI), .SEED(SEED + 11)) ma(.clk(clk2x), .addr(pa_addr), .burstcnt(pa_burstcnt),
 		.busy(pa_busy), .dout(pa_dout), .dout_ready(pa_dout_ready), .dout_zero(a_zero), .rd(pa_rd), .din(pa_din),
-		.be(pa_be), .we(pa_we), .hold(a_hold), .reset_req(reset_req));
+		.be(pa_be), .we(pa_we), .hold(a_hold), .reset_req(reset_req), .lose(lose));
 	n64tb_mem #(.LO(29'h0600_0000), .HI(A_LO), .SEED(SEED + 13)) mb(.clk(clk2x), .addr(b_addr),
 		.burstcnt(b_burstcnt), .busy(b_busy), .dout(b_dout), .dout_ready(b_dout_ready), .dout_zero(b_zero),
-		.rd(b_rd), .din(b_din), .be(b_be), .we(b_we), .hold(b_hold), .reset_req(reset_req));
+		.rd(b_rd), .din(b_din), .be(b_be), .we(b_we), .hold(b_hold), .reset_req(reset_req), .lose(lose));
 	wire quiet_mem = ma.qh == ma.qtl && mb.qh == mb.qtl;
 	wire [11:0] fill_now;
 	wire        apfull;
@@ -635,7 +640,7 @@ module n64_split_tb;
 	initial begin #4; forever begin clk1x = ~clk1x; #8; end end
 
 	integer CASE = 1, SEED = 1, NOPS = 400, WATCH = 60000, IDLEBOUND = 4096;
-	reg RESET = 0, reset_req = 0, a_hold = 0, b_hold = 0;
+	reg RESET = 0, reset_req = 0, a_hold = 0, b_hold = 0, lose = 0;
 	reg ref_on = 0;
 
 `ifdef N64_TB_APOST
@@ -649,9 +654,9 @@ module n64_split_tb;
 	localparam REF_KIND = 0;
 `endif
 	n64tb_side #(.KIND(DUT_KIND), .TR(1)) dut(.clk1x(clk1x), .clk2x(clk2x), .RESET(RESET), .reset_req(reset_req), .a_hold(a_hold),
-		.b_hold(b_hold));
+		.b_hold(b_hold), .lose(lose));
 	n64tb_side #(.KIND(REF_KIND)) ref_(.clk1x(clk1x), .clk2x(clk2x), .RESET(1'b0), .reset_req(1'b0), .a_hold(1'b0),
-		.b_hold(1'b0));
+		.b_hold(1'b0), .lose(1'b0));
 
 	integer c2 = 0, i, fails = 0, t0, t1, tidle, w, post = -1;
 	reg gold_check = 0;
@@ -877,6 +882,18 @@ module n64_split_tb;
 			if (dut.maxfill != 1024 + 2 && dut.maxfill != 1024 + 1 && dut.maxfill != 1024) begin
 				fails = fails + 1; $display("ERROR: highest fill %0d, not the buffer's size", dut.maxfill);
 			end
+		end
+		7: begin
+			dut.go = 1;
+			while (!(dut.owner == 7 && dut.k >= 16 && dut.k + 40 < dut.cur_bc[7])) @(posedge clk2x);
+			$display("  warm reboot at VI word %0d of %0d, split owed %0d", dut.k, dut.cur_bc[7], dut.two.ddr_split.owed);
+			RESET = 1; reset_req = 1; lose = 1; repeat (60) @(posedge clk2x);
+			lose = 0; repeat (5000) @(posedge clk2x);
+			RESET = 0; reset_req = 0; repeat (10) @(posedge clk2x);
+			$display("  split owed %0d after it, DDR3Mux state %0d", dut.two.ddr_split.owed, dut.mux.ddr3state);
+			if (dut.two.ddr_split.owed != 0) begin $display("ERROR: the split still counts %0d words", dut.two.ddr_split.owed); $display("FAIL case 7"); end
+			else $display("PASS case 7");
+			$finish;
 		end
 		endcase
 		if (CASE == 2) gold_check = 1;

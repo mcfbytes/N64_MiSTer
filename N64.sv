@@ -739,10 +739,12 @@ wire        dda_busy, dda_dout_ready, dda_rd, dda_we;
 wire  [7:0] dda_burstcnt, dda_be;
 wire [28:0] dda_addr;
 wire [63:0] dda_dout, dda_din;
-// Never reset (de25/SPEC.md 2.3): DDR3Mux has no reset and waits in WAITREAD for every word it is owed.
+// rst: the shell's RESET, never the core's (de25/SPEC.md 2.3): every owed word still comes, as DDR3Mux needs.
+reg [1:0] dds_rst = 2'b11;
+always @(posedge clk_2x) dds_rst <= {dds_rst[0], RESET};
 de25_ddram_split #(.A_LO(29'h0618_0000), .A_HI(29'h0800_0000)) ddr_split
 (
-   .clk(clk_2x), .rst(1'b0),
+   .clk(clk_2x), .rst(dds_rst[1]),
    .m_addr(dds_addr), .m_burstcnt(dds_burstcnt), .m_busy(dds_busy), .m_dout(dds_dout),
    .m_dout_ready(dds_dout_ready), .m_rd(dds_rd), .m_din(dds_din), .m_be(dds_be), .m_we(dds_we),
    .a_addr(dda_addr), .a_burstcnt(dda_burstcnt), .a_busy(dda_busy), .a_dout(dda_dout),

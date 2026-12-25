@@ -59,9 +59,14 @@ for v in "10 de25/rtl/n64_ddr_apost.sv u10" "3 de25/rtl/n64_ddr_apost.sv u3" "10
 done
 
 # S: T11's bench with the buffer on A
-SRC="tb/de25/n64_split_tb.sv sys/de25/de25_ddram_split.sv de25/rtl/n64_ddr_apost.sv $O/ddr3mux.v"
-for v in "ap -DN64_TB_APOST" "apref -DN64_TB_APOST -DN64_TB_REF_STRAIGHT" "st" "aprst -DN64_TB_APOST -DSPLIT_RST_RESET"; do
+# the split's rst on RESET, as N64.sv has it; early: a split that drops its count as soon as RESET rises, the control
+sed 's/^wire        gone  = .*/wire        gone  = rst;/' sys/de25/de25_ddram_split.sv > "$O/split_early.sv"
+! cmp -s "$O/split_early.sv" sys/de25/de25_ddram_split.sv || { echo "FAIL the early-clear edit matched nothing"; exit 1; }
+R=-DSPLIT_RST_RESET
+for v in "ap -DN64_TB_APOST $R" "apref -DN64_TB_APOST -DN64_TB_REF_STRAIGHT $R" "st $R" "early -DN64_TB_APOST $R"; do
 	set -- $v; n=$1; shift
+	S=sys/de25/de25_ddram_split.sv; [ $n != early ] || S="$O/split_early.sv"
+	SRC="tb/de25/n64_split_tb.sv $S de25/rtl/n64_ddr_apost.sv $O/ddr3mux.v"
 	# shellcheck disable=SC2086
 	iverilog -g2012 "$@" -s n64_split_tb -o "$O/$n.vvp" $SRC > "$O/$n.err" 2>&1 ||
 		{ echo "FAIL compile $n ($O/$n.err)"; grep -i error "$O/$n.err" | head; exit 1; }
@@ -89,10 +94,10 @@ case "$r" in
 	*) echo "FAIL control: case 5 passes without the buffer; the case does not see the coupling"; rc=1;;
 esac
 for c in 2 3; do
-	r=$(run aprst $c 1)
+	r=$(run early $c 1)
 	case "$r" in
-		FAIL*) echo "ok   control: case $c with the buffer and the split reset from RESET fails: $(grep -m1 HANG "$O/aprst-c$c-s1.log")";;
-		*) echo "FAIL control: case $c passes with the split reset from RESET"; rc=1;;
+		FAIL*) echo "ok   control: case $c with the buffer and the early clear fails: $(grep -m1 HANG "$O/early-c$c-s1.log")";;
+		*) echo "FAIL control: case $c passes with the early clear"; rc=1;;
 	esac
 done
 [ $rc = 0 ] && echo "PASSED: n64_apost" || echo "FAILED: n64_apost"
