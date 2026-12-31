@@ -636,7 +636,7 @@ MISTER_LW_PAD                           # 4 pads and 4 left sticks
 MISTER_OCRAM  MISTER_OCRAM_OSD          # OSD rows over ring 3
 MISTER_OCRAM_FIO  MISTER_OCRAM_FIO_GAP=5   # PIF ROMs, GB ROM, download frames
 MISTER_FB  MISTER_DOWNSCALE_NN  MISTER_DISABLE_ALSA      # N64.qsf:54-66
-MISTER_DISABLE_YC  MISTER_DISABLE_VGA_SCALER  MISTER_DISABLE_DOWNSCALE   # no analog out; source never exceeds 1080p
+MISTER_DISABLE_YC  MISTER_DISABLE_VGA_SCALER   # no analog out; the downscaler stays, 640 wide does not fit small modes
 ```
 
 **Phase 2, added one at a time when the host Main serves it and the fit has room.**

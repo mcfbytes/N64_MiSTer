@@ -49,7 +49,6 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DOWNSCALE_NN=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_VGA_SCALER=1"
-set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_DOWNSCALE=1"
 # RDRAM in the fabric-side LPDDR4B (DDRAM2); the port-A posted-write buffer is on unless N64_DE25_NO_APOST is set.
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_DDRAM2=1"
 # the low-latency port, its 266.67 MHz clock (de25/ddr_fast_mhz) and the early row close; the memory runs at 1333 MHz
